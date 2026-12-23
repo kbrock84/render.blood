@@ -1,5 +1,5 @@
-// Native compute host. All GL calls run on the terminal thread. The scene
-// only supplies numbers and borrows RGB storage for the synchronous readback.
+// The only native code is the dynamically loaded EGL/GL interface. Each
+// thread may own one private context. No mapped pointer escapes to Blood.
 #define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
 #include <stddef.h>
@@ -7,11 +7,15 @@
 #ifndef __linux__
 int32_t rb_start(void) { return 1; }
 void rb_stop(void) {}
-int32_t rb_field(const double *p, size_t n, uint8_t *out, size_t len, uint64_t w, uint64_t h) { return 1; }
-int32_t rb_glass(const double *p, size_t n, uint8_t *out, size_t len) { return 1; }
+uint64_t rb_renderer(uint8_t *dst, size_t len) { return 0; }
+int32_t rb_program(uint32_t index, int32_t debug) { return -1; }
+int32_t rb_resize(uint32_t id, uint64_t bytes) { return -1; }
+int32_t rb_upload(const float *data, size_t len) { return -1; }
+int32_t rb_dispatch(uint32_t id, uint32_t x, uint32_t y, const int32_t *ints, size_t n,
+                    const float *uniforms, size_t len) { return -1; }
+int32_t rb_read(uint8_t *dst, size_t len) { return -1; }
 #else
 #include <dlfcn.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,7 +44,8 @@ enum {
     X(Handle, eglCreateContext, Handle, Handle, Handle, const I *) \
     X(U, eglMakeCurrent, Handle, Handle, Handle, Handle) \
     X(U, eglDestroyContext, Handle, Handle) \
-    X(U, eglTerminate, Handle)
+    X(Handle, eglGetCurrentContext, void) \
+    X(U, eglQueryAPI, void)
 #define GL_FUNCS(X) \
     X(const char *, glGetString, U) \
     X(U, glGetError, void) \
@@ -74,16 +79,12 @@ GL_FUNCS(DECL)
 
 typedef struct {
     Handle egl, gl, display, context;
-    U build, shade, glass, buffers[BUFFER_COUNT];
+    U previous_api, programs[3], buffers[BUFFER_COUNT];
     size_t capacity[BUFFER_COUNT];
-    uint32_t *readback;
-    size_t allocated;
-    unsigned fields, panels;
-    int debug, live, failed;
 } Device;
 static _Thread_local Device gpu;
 
-static U compile(const char *source) {
+static U compile(const char *source, I debug) {
     U shader = glCreateShader(COMPUTE_SHADER);
     if (!shader) return 0;
     glShaderSource(shader, 1, &source, NULL);
@@ -92,7 +93,7 @@ static U compile(const char *source) {
     char log[2048] = {0};
     glGetShaderiv(shader, COMPILE_STATUS, &ok);
     if (!ok) {
-        if (gpu.debug) {
+        if (debug) {
             glGetShaderInfoLog(shader, sizeof(log), NULL, log);
             fprintf(stderr, "render.blood shader: %s\n", log);
         }
@@ -105,32 +106,27 @@ static U compile(const char *source) {
     glLinkProgram(program);
     glDeleteShader(shader);
     glGetProgramiv(program, LINK_STATUS, &ok);
-    if (!ok && gpu.debug) {
+    if (!ok && debug) {
         glGetProgramInfoLog(program, sizeof(log), NULL, log);
         fprintf(stderr, "render.blood link: %s\n", log);
     }
     return ok ? program : 0;
 }
 
-static void close_context(void) {
-    if (gpu.context) {
-        eglMakeCurrent(gpu.display, NULL, NULL, NULL);
-        // This unshared context owns all shaders, buffers and programs.
-        eglDestroyContext(gpu.display, gpu.context);
-        gpu.context = NULL;
-    }
-    if (gpu.display) eglTerminate(gpu.display);
-    gpu.display = NULL;
+static int current(void) {
+    return gpu.context && eglGetCurrentContext() == gpu.context;
 }
 
 void rb_stop(void) {
-    if (gpu.live && gpu.debug)
-        fprintf(stderr, "render.blood frames: field=%u glass=%u failed=%d\n",
-                gpu.fields, gpu.panels, gpu.failed);
-    close_context();
+    if (gpu.context) {
+        if (current()) eglMakeCurrent(gpu.display, NULL, NULL, NULL);
+        // The unshared context owns all GL objects. The display may belong
+        // to other clients or threads, so never call eglTerminate here.
+        eglDestroyContext(gpu.display, gpu.context);
+    }
+    if (gpu.previous_api) eglBindAPI(gpu.previous_api);
     if (gpu.gl) dlclose(gpu.gl);
     if (gpu.egl) dlclose(gpu.egl);
-    free(gpu.readback);
     gpu = (Device){0};
 }
 
@@ -142,8 +138,12 @@ static int open_context(void) {
 #define LOAD_GL(ret, name, ...) if (!(name = dlsym(gpu.gl, #name))) return 0;
     EGL_FUNCS(LOAD_EGL)
     GL_FUNCS(LOAD_GL)
+    // Decline to displace an embedding application's API or current surfaces.
+    if (eglGetCurrentContext()) return 0;
+    gpu.previous_api = eglQueryAPI();
+    if (!gpu.previous_api || !eglBindAPI(OPENGL_API) || eglGetCurrentContext()) return 0;
     gpu.display = eglGetPlatformDisplay(SURFACELESS, NULL, NULL);
-    if (!gpu.display || !eglInitialize(gpu.display, NULL, NULL) || !eglBindAPI(OPENGL_API)) return 0;
+    if (!gpu.display || !eglInitialize(gpu.display, NULL, NULL)) return 0;
     Handle config = NULL;
     I count = 0;
     // EGL_SURFACE_TYPE=PBUFFER_BIT, EGL_RENDERABLE_TYPE=OPENGL_BIT.
@@ -152,164 +152,91 @@ static int open_context(void) {
     if (!eglChooseConfig(gpu.display, config_attrs, &config, 1, &count) || !count) return 0;
     gpu.context = eglCreateContext(gpu.display, config, NULL, version);
     if (!gpu.context || !eglMakeCurrent(gpu.display, NULL, NULL, gpu.context)) return 0;
-    const char *name = glGetString(RENDERER);
-    if (!name || strstr(name, "llvmpipe") || strstr(name, "softpipe") ||
-        strstr(name, "Software Rasterizer") || strstr(name, "SwiftShader") ||
-        strstr(name, "Microsoft Basic Render")) return 0;
-    gpu.build = compile(build_shader);
-    gpu.shade = compile(shade_shader);
-    gpu.glass = compile(glass_shader);
-    if (!gpu.build || !gpu.shade || !gpu.glass) return 0;
     glGenBuffers(BUFFER_COUNT, gpu.buffers);
-    if (glGetError()) return 0;
-    if (gpu.debug) fprintf(stderr, "render.blood backend: GPU %s\n", name);
-    return 1;
+    return !glGetError();
 }
 
 int32_t rb_start(void) {
-    rb_stop();
-    const char *debug = getenv("RENDER_GPU_DEBUG");
-    gpu.debug = debug && !strcmp(debug, "1");
-    const char *mode = getenv("RENDER_BACKEND");
-    int cpu = mode && !strcmp(mode, "cpu");
-    const char *software = getenv("LIBGL_ALWAYS_SOFTWARE");
-    if (!cpu && !(software && !strcmp(software, "1"))) {
-        // Under WSL a headless EGL display can otherwise pick llvmpipe.
-        // Honor administrator and user driver/adapter selections.
-        int use_dxg = !getenv("GALLIUM_DRIVER") && !getenv("LIBGL_ALWAYS_SOFTWARE") &&
-                      access("/dev/dxg", R_OK | W_OK) == 0;
-        int changed = use_dxg && setenv("GALLIUM_DRIVER", "d3d12", 0) == 0;
-        gpu.live = open_context();
-        if (changed) unsetenv("GALLIUM_DRIVER");
-        if (gpu.live) return 0;
-    }
-    if (gpu.debug) fprintf(stderr, "render.blood backend: CPU (%s)\n",
-                           cpu ? "requested" : "hardware unavailable");
-    rb_stop();
-    return 1;
+    if (gpu.context) return 1;
+    // Headless Mesa on WSL may otherwise pick llvmpipe.
+    int dxg = !getenv("GALLIUM_DRIVER") && !getenv("LIBGL_ALWAYS_SOFTWARE") &&
+              access("/dev/dxg", R_OK | W_OK) == 0;
+    int changed = dxg && setenv("GALLIUM_DRIVER", "d3d12", 0) == 0;
+    int opened = open_context();
+    if (changed) unsetenv("GALLIUM_DRIVER");
+    if (!opened) rb_stop();
+    return opened ? 0 : 1;
 }
 
-// Allocate only on growth. The driver can choose separate GPU-local storage
-// and CPU-readable staging memory. No GL pointer escapes into Blood.
-static void bind_buffer(U id, size_t bytes) {
+uint64_t rb_renderer(uint8_t *dst, size_t len) {
+    const char *name = current() ? glGetString(RENDERER) : NULL;
+    if (!name || !dst || strlen(name) > len) return 0;
+    memcpy(dst, name, strlen(name));
+    return strlen(name);
+}
+
+int32_t rb_program(U index, I debug) {
+    const char *sources[] = {build_shader, shade_shader, glass_shader};
+    if (!current() || index >= 3 || gpu.programs[index]) return -1;
+    gpu.programs[index] = compile(sources[index], debug);
+    return gpu.programs[index] && !glGetError() ? 0 : -1;
+}
+
+int32_t rb_resize(U id, uint64_t bytes) {
+    if (!current() || id >= BUFFER_COUNT || !bytes || bytes > 8294400*4) return -1;
     U target = id == STAGING ? COPY_WRITE : SSBO;
     glBindBuffer(target, gpu.buffers[id]);
-    if (bytes > gpu.capacity[id]) {
-        glBufferData(target, bytes, NULL, id == STAGING ? STREAM_READ : DYNAMIC_DRAW);
-        gpu.capacity[id] = bytes;
-    }
+    glBufferData(target, bytes, NULL, id == STAGING ? STREAM_READ : DYNAMIC_DRAW);
     if (id != STAGING) glBindBufferBase(SSBO, id, gpu.buffers[id]);
-}
-
-static int fail_device(void) {
-    gpu.failed = 1;
-    return -1;
-}
-
-static int read_pixels(uint8_t *out, size_t pixels, int rgba) {
-    size_t bytes = pixels * 4;
-    glMemoryBarrier(BUFFER_BARRIER);
-    glBindBuffer(SSBO, gpu.buffers[OUTPUT]);
-    bind_buffer(STAGING, bytes);
-    glCopyBufferSubData(SSBO, COPY_WRITE, 0, 0, bytes);
-    if (glGetError()) return fail_device();
-    if (bytes > gpu.allocated) {
-        void *p = realloc(gpu.readback, bytes);
-        if (!p) return fail_device();
-        gpu.readback = p;
-        gpu.allocated = bytes;
-    }
-    const void *mapped = glMapBufferRange(COPY_WRITE, 0, bytes, MAP_READ);
-    if (!mapped) return fail_device();
-    memcpy(gpu.readback, mapped, bytes);
-    if (!glUnmapBuffer(COPY_WRITE) || glGetError()) return fail_device();
-    if (rgba) {
-        memcpy(out, gpu.readback, bytes);
-        gpu.panels++;
-    } else {
-        for (size_t i = 0; i < pixels; i++) {
-            U color = gpu.readback[i];
-            out[3*i] = color;
-            out[3*i+1] = color >> 8;
-            out[3*i+2] = color >> 16;
-        }
-        gpu.fields++;
-    }
+    if (glGetError()) return -1;
+    gpu.capacity[id] = bytes;
     return 0;
 }
 
-static int valid(const double *data, size_t n) {
-    for (size_t i = 0; i < n; i++)
-        if (!isfinite(data[i]) || fabs(data[i]) > 1e12) return 0;
-    return 1;
+int32_t rb_upload(const float *data, size_t len) {
+    if (!current() || !data || !len || len > gpu.capacity[SAMPLES]/sizeof(float)) return -1;
+    glBindBuffer(SSBO, gpu.buffers[SAMPLES]);
+    glBufferSubData(SSBO, 0, len*sizeof(float), data);
+    return glGetError() ? -1 : 0;
 }
 
-typedef struct { float shape[4], axis[4], weight[4]; } Particle;
-
-// Header: scale/threshold/gloss/relief and four RGB colors padded to vec4.
-// Then one nine-double kernel per particle. Keep this in sync with backend.blood.
-int32_t rb_field(const double *data, size_t n, uint8_t *out, size_t len, uint64_t w, uint64_t h) {
-    if (!gpu.live || gpu.failed) return -1;
-    if (!data || !out || n < 29 || n > 20+256*9 || (n-20)%9 || !valid(data,n) ||
-        w < 3 || h < 3 || w > 8192 || h > 8192 || w*h > 8294400 || len != w*h*3 ||
-        data[0] <= 0) return 1;
-    const size_t count = (n-20)/9;
-    Particle particles[256];
-    float params[20];
-    for (int i = 0; i < 20; i++) params[i] = data[i];
-    for (size_t i = 0; i < count; i++) {
-        const double *p = data + 20 + i*9;
-        if (p[2] < .00001 || p[2] > 1e8) return 1;
-        particles[i] = (Particle){{p[0],p[1],p[2],p[3]},
-                                  {p[4],p[5],p[6],p[7]},
-                                  {p[8],0,0,0}};
+// Validate raw FFI calls against the actual storage before launching a
+// shader. Blood chooses the passes, workgroup counts and uniform values.
+int32_t rb_dispatch(U id, U x, U y, const I *ints, size_t n, const float *uniforms, size_t len) {
+    if (!current() || id >= 3 || !gpu.programs[id] || !ints || !x || !y ||
+        x > 512 || y > 512 || (len && !uniforms)) return -1;
+    if (id == 2) {
+        if (n != 1 || len != 20 || ints[0] < 0) return -1;
+        float w = uniforms[2], h = uniforms[3];
+        if (!(w >= 1 && w <= 8192 && h >= 1 && h <= 8192) ||
+            (size_t)ints[0] + (U)w*(U)h > gpu.capacity[OUTPUT]/4) return -1;
+    } else {
+        if (n != (id ? 2u : 3u) || len != (id ? 20u : 0u)) return -1;
+        U w = ints[0], h = ints[1];
+        if (w < 3 || h < 3 || w > 8192 || h > 8192 ||
+            w*h > gpu.capacity[DENSITY]/4 || w*h > gpu.capacity[OUTPUT]/4 ||
+            (w/4+4)*(h/4+4) > gpu.capacity[BULK]/4) return -1;
+        if (!id && ((U)ints[2] > 256 || (U)ints[2] > gpu.capacity[SAMPLES]/48)) return -1;
     }
-    bind_buffer(SAMPLES, sizeof(particles));
-    glBufferSubData(SSBO, 0, count*sizeof(Particle), particles);
-    bind_buffer(DENSITY, w*h*4);
-    bind_buffer(BULK, (w/4+4)*(h/4+4)*4);
-    bind_buffer(OUTPUT, w*h*4);
-    if (glGetError()) return fail_device();
-    glUseProgram(gpu.build);
-    glUniform1i(0,w);
-    glUniform1i(1,h);
-    glUniform1i(2,count);
-    glDispatchCompute((w+15)/16,(h+15)/16,1);
-    glMemoryBarrier(STORAGE_BARRIER);
-    glUseProgram(gpu.shade);
-    glUniform1i(0,w);
-    glUniform1i(1,h);
-    for (I i=0; i<5; i++) glUniform4fv(3+i,1,params+4*i);
-    glDispatchCompute((w+15)/16,(h+15)/16,1);
-    return read_pixels(out,w*h,0);
+    glUseProgram(gpu.programs[id]);
+    for (I i=0; i<(I)n; i++) glUniform1i(i,ints[i]);
+    for (I i=0; i<(I)len/4; i++) glUniform4fv(id == 2 ? 1+i : 3+i,1,uniforms+4*i);
+    glDispatchCompute(x,y,1);
+    if (!id) glMemoryBarrier(STORAGE_BARRIER);
+    return glGetError() ? -1 : 0;
 }
 
-// Each descriptor holds five vec4s. Validate the complete layout before
-// dispatching. Overlapping panels occupy disjoint ranges of the atlas.
-int32_t rb_glass(const double *data, size_t n, uint8_t *out, size_t len) {
-    if (!gpu.live || gpu.failed) return -1;
-    if (!data || !out || !n || n%20 || n>128*20 || !valid(data,n) ||
-        !len || len%4 || len>8294400*4) return 1;
-    size_t area = 0;
-    for (size_t i = 0; i < n; i+=20) {
-        const double *p = data+i;
-        if (p[2]<1 || p[2]>8192 || p[3]<1 || p[3]>8192 || p[2]!=(U)p[2] || p[3]!=(U)p[3] ||
-            p[6]<=0 || p[7]<=0 || p[15]<=0 || p[16]<=0 || p[17]<=0) return 1;
-        area += (size_t)p[2]*(size_t)p[3];
-    }
-    if (area != len/4) return 1;
-    bind_buffer(OUTPUT,len);
-    if (glGetError()) return fail_device();
-    glUseProgram(gpu.glass);
-    U offset = 0;
-    for (size_t i=0; i<n; i+=20) {
-        float p[20];
-        for (int j=0; j<20; j++) p[j]=data[i+j];
-        glUniform1i(0,offset);
-        for (I j=0; j<5; j++) glUniform4fv(1+j,1,p+4*j);
-        glDispatchCompute(((U)p[2]+15)/16,((U)p[3]+15)/16,1);
-        offset += (U)p[2]*(U)p[3];
-    }
-    return read_pixels(out,area,1);
+int32_t rb_read(uint8_t *dst, size_t len) {
+    if (!current() || !dst || !len || len > gpu.capacity[OUTPUT] ||
+        len > gpu.capacity[STAGING]) return -1;
+    glMemoryBarrier(BUFFER_BARRIER);
+    glBindBuffer(SSBO, gpu.buffers[OUTPUT]);
+    glBindBuffer(COPY_WRITE, gpu.buffers[STAGING]);
+    glCopyBufferSubData(SSBO, COPY_WRITE, 0, 0, len);
+    if (glGetError()) return -1;
+    const void *mapped = glMapBufferRange(COPY_WRITE, 0, len, MAP_READ);
+    if (!mapped) return -1;
+    memcpy(dst, mapped, len);
+    return glUnmapBuffer(COPY_WRITE) && !glGetError() ? 0 : -1;
 }
 #endif

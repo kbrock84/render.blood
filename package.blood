@@ -3,9 +3,9 @@ Package {
     version: "0.1.0"
     caps: [.Env, .Tty, .Stdio]
     ffi: .Some { value: Ffi {
-        symbols: ["rb_start", "rb_stop", "rb_field", "rb_glass"]
+        symbols: ["rb_start", "rb_stop", "rb_renderer", "rb_program", "rb_resize", "rb_upload", "rb_dispatch", "rb_read"]
         common: Link { c_sources: ["gpu/backend.c"] }
-        linux: Link { libs: ["dl", "m"] }
+        linux: Link { libs: ["dl"] }
     } }
     deps: [
         Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }

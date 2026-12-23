@@ -1,14 +1,5 @@
 namespace render.blood
 
-// The terminal host owns a single offscreen context. Scene traits stay pure.
-// The native bridge publishes output only after a successful readback.
-pub extern service Gpu {
-    fn start() -> i32 = "rb_start";
-    fn stop() = "rb_stop";
-    fn field(input: [f64], mut pixels: [u8], w: u64, h: u64) -> i32 = "rb_field";
-    fn glass(input: [f64], mut pixels: [u8]) -> i32 = "rb_glass";
-}
-
 priv service Backend {
     fn execute(mut c: Canvas);
 }
@@ -40,6 +31,11 @@ priv struct Region {
 pub struct ComputeBatch {
     enabled: bool = false
     field_ready: bool = false
+    priv device: Device = Device {}
+    priv debug: bool = false
+    priv failed: bool = false
+    priv fields: u64 = 0
+    priv batches: u64 = 0
     priv samples: Vec<f64> = []
     priv panels: Vec<f64> = []
     priv tiles: Vec<Tile> = []
@@ -52,22 +48,24 @@ pub struct ComputeBatch {
 // error. Do not keep retrying a failed device on every animation tick.
 priv fn submit(mut c: Canvas) needs { Gpu } {
     if !c.compute.enabled { return }
-    if c.compute.samples.len() >= 29 && c.compute.samples.len() <= 20+256*9 &&
-       c.width >= 3 && c.height >= 3 && c.width <= 8192 && c.height <= 8192 &&
-       c.width*c.height <= 8294400 {
-        let rc = Gpu.field(c.compute.samples.view_of(), mut c.rgb.items.slice_mut(0,c.rgb.len()), c.width, c.height)
-        c.compute.field_ready = rc == 0
-        if rc < 0 { c.compute.enabled = false }
+    let samples = c.compute.samples.view_of()
+    if supported_field(samples,c.width,c.height) {
+        if !draw_field(mut c.compute.device,samples,c.width,c.height,mut c.rgb.items.slice_mut(0,c.rgb.len())) {
+            fail_device(mut c.compute)
+            return
+        }
+        c.compute.field_ready = true
+        c.compute.fields += 1
     }
     c.compute.samples.clear()
-    if c.compute.enabled && c.compute.area > 0 {
-        let bytes = c.compute.area*4
-        if c.compute.rgba.len() < bytes { c.compute.rgba = Vec.zeroed_u8(bytes) }
-        let rc = Gpu.glass(c.compute.panels.view_of(), mut c.compute.rgba.items.slice_mut(0,bytes))
-        c.compute.ready = rc == 0
-        if rc < 0 { c.compute.enabled = false }
+    if c.compute.area > 0 && supported(c.compute.panels.view_of()) {
+        if !draw_glass(mut c.compute) {
+            fail_device(mut c.compute)
+            return
+        }
+        c.compute.ready = true
+        c.compute.batches += 1
     }
-    if !c.compute.enabled { c.compute.ready = false }
     c.compute.panels.clear()
     c.compute.area = 0
 }
@@ -96,7 +94,9 @@ pub fn Canvas.prepare_field(mut c: Canvas, background: u32, threshold: f64, ligh
 }
 
 pub fn Canvas.field_sample(mut c: Canvas, center: V2, support: f64, weight: f64, velocity: V2 = V2 { x: 0.0, y: 0.0 }) {
-    if support <= 0.0 || c.compute.samples.len() < 20 || c.compute.samples.len() > 20+256*9 { return }
+    // Retain one overflow sample so the whole field falls back, never a truncated render.
+    if support <= 0.0 || c.compute.samples.len() < FIELD_HEADER ||
+        c.compute.samples.len() > FIELD_HEADER+MAX_SAMPLES*SAMPLE_WIDTH { return }
     let r = support*c.scale
     let k = kernel(r,velocity)
     for v in [center.x*c.scale,center.y*c.scale,r,k.span,
@@ -110,8 +110,8 @@ pub fn Canvas.field_sample(mut c: Canvas, center: V2, support: f64, weight: f64,
 pub fn Canvas.prepared_density(c: Canvas, x: u64, y: u64) -> f64 {
     let data = c.compute.samples.view_of()
     let density = 0.0
-    let i = 20u64
-    while i+9 <= data.len() {
+    let i = FIELD_HEADER
+    while i+SAMPLE_WIDTH <= data.len() {
         let dx = x.to_f64()+0.5-data[i]
         let dy = y.to_f64()+0.5-data[i+1]
         let r = data[i+2]
@@ -120,7 +120,7 @@ pub fn Canvas.prepared_density(c: Canvas, x: u64, y: u64) -> f64 {
             let v = 1.0-((dx*dx+dy*dy)*data[i+6]+s*s*data[i+7])*(1.0/(r*r))
             if v > 0.0 { density += data[i+8]*v*v*v }
         }
-        i += 9
+        i += SAMPLE_WIDTH
     }
     density
 }
@@ -141,7 +141,7 @@ pub fn Canvas.prepare_glass(mut c: Canvas, r: Rect, style: Glass) {
     if right <= x || bottom <= y || c.compute.tiles.len() >= 128 { return }
     let w = right-x
     let h = bottom-y
-    if w > 8192 || h > 8192 || c.compute.area+w*h > 8294400 { return }
+    if w > 8192 || h > 8192 || c.compute.area+w*h > MAX_PIXELS { return }
     let crop = Region { x, y, w, h, offset: c.compute.area*4 }
     c.compute.tiles.push(Tile { r, style, scale: c.scale, crop })
     c.compute.area += w*h

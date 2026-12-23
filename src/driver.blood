@@ -1,0 +1,168 @@
+namespace render.blood
+
+// Only these synchronous calls cross the driver boundary. The application
+// supplies the service at its root without granting raw pointer access.
+pub extern service Gpu {
+    fn start() -> i32 = "rb_start";
+    fn stop() = "rb_stop";
+    fn renderer(mut name: [u8]) -> u64 = "rb_renderer";
+    fn program(index: u32, debug: i32) -> i32 = "rb_program";
+    fn resize(slot: u32, bytes: u64) -> i32 = "rb_resize";
+    fn upload(data: [f32]) -> i32 = "rb_upload";
+    fn dispatch(program: u32, x: u32, y: u32, ints: [i32], uniforms: [f32]) -> i32 = "rb_dispatch";
+    fn read(mut pixels: [u8]) -> i32 = "rb_read";
+}
+
+// Program order and SSBO binding points match gpu/backend.c and gpu/*.glsl.
+priv const FIELD_HEADER: u64 = 20
+priv const SAMPLE_WIDTH: u64 = 9
+priv const MAX_SAMPLES: u64 = 256
+priv const TILE_WIDTH: u64 = 20
+priv const MAX_PIXELS: u64 = 8294400
+priv const BUILD: u32 = 0
+priv const SHADE: u32 = 1
+priv const GLASS: u32 = 2
+priv const SAMPLES: u32 = 0
+priv const DENSITY: u32 = 1
+priv const BULK: u32 = 2
+priv const OUTPUT: u32 = 3
+priv const STAGING: u32 = 4
+
+priv struct Device {
+    capacity: Vec<u64> = []
+    packed: Vec<f32> = []
+    pixels: Vec<u8> = []
+}
+
+priv fn hardware(name: str) -> bool {
+    if name == "" { return false }
+    for label in ["llvmpipe","softpipe","Software Rasterizer","SwiftShader","Microsoft Basic Render"] {
+        if std.text.contains(name,label) { return false }
+    }
+    true
+}
+
+priv fn open_device(mut b: ComputeBatch) needs { Gpu, std.sys.Env, std.sys.Stdio } {
+    b.debug = (std.sys.Env.var("RENDER_GPU_DEBUG") ?? "") == "1"
+    let cpu = (std.sys.Env.var("RENDER_BACKEND") ?? "") == "cpu"
+    let software = std.sys.Env.var("LIBGL_ALWAYS_SOFTWARE") ?? ""
+    if !cpu && software != "1" && software != "true" && Gpu.start() == 0 {
+        let bytes = Vec.zeroed_u8(1024)
+        let n = Gpu.renderer(mut bytes.items.slice_mut(0,1024))
+        let name = std.text.from_utf8_lossy(bytes.view_of()[0..n])
+        let trace = if b.debug { 1i32 } else { 0i32 }
+        if hardware(name) && Gpu.program(BUILD,trace) == 0 &&
+            Gpu.program(SHADE,trace) == 0 && Gpu.program(GLASS,trace) == 0 {
+            b.device.capacity = Vec.filled<u64>(5,0)
+            if b.debug { std.sys.Stdio.eprintln("render.blood backend: GPU $name") }
+            b.enabled = true
+            return
+        }
+        Gpu.stop()
+    }
+    if b.debug {
+        let reason = if cpu { "requested" } else { "hardware unavailable" }
+        std.sys.Stdio.eprintln("render.blood backend: CPU ($reason)")
+    }
+}
+
+priv fn finish_device(b: ComputeBatch) needs { Gpu, std.sys.Stdio } {
+    if b.enabled { Gpu.stop() }
+    if b.debug && (b.enabled || b.failed) {
+        let fields = b.fields
+        let panels = b.batches
+        let failed = if b.failed { 1i32 } else { 0i32 }
+        std.sys.Stdio.eprintln("render.blood frames: field=$fields glass=$panels failed=$failed")
+    }
+}
+
+priv fn fail_device(mut b: ComputeBatch) needs { Gpu } {
+    Gpu.stop()
+    b.enabled = false
+    b.failed = true
+    b.ready = false
+    b.device = Device {}
+    b.rgba = []
+    b.tiles = []
+    b.panels = []
+    b.samples = []
+    b.area = 0
+}
+
+priv fn Device.reserve(mut d: Device, slot: u32, bytes: u64) -> bool needs { Gpu } {
+    let i = slot.to_u64()
+    if i >= d.capacity.len() { return false }
+    if d.capacity[i] >= bytes { return true }
+    if Gpu.resize(slot,bytes) != 0 { return false }
+    d.capacity[i] = bytes
+    true
+}
+
+priv fn Device.output(mut d: Device, bytes: u64) -> bool needs { Gpu } {
+    d.reserve(OUTPUT,bytes) && d.reserve(STAGING,bytes)
+}
+
+priv fn supported(data: [f64]) -> bool {
+    for v in data {
+        if !v.is_finite() || v.abs() > 1.0e12 { return false }
+    }
+    true
+}
+
+priv fn supported_field(samples: [f64], w: u64, h: u64) -> bool {
+    if w < 3 || h < 3 || w > 8192 || h > 8192 || w*h > MAX_PIXELS ||
+       samples.len() < FIELD_HEADER+SAMPLE_WIDTH ||
+       samples.len() > FIELD_HEADER+MAX_SAMPLES*SAMPLE_WIDTH ||
+       samples[0] <= 0.0 || !supported(samples) { return false }
+    for i in 0..((samples.len()-FIELD_HEADER)/SAMPLE_WIDTH) {
+        let radius = samples[FIELD_HEADER+i*SAMPLE_WIDTH+2]
+        if radius < 0.00001 || radius > 1.0e8 { return false }
+    }
+    true
+}
+
+// A particle occupies three std430 vec4s. Keep the original f64 samples
+// for ordered spray queries and pack them once, immediately before upload.
+priv fn draw_field(mut d: Device, samples: [f64], w: u64, h: u64, mut rgb: [u8]) -> bool needs { Gpu } {
+    let count = (samples.len()-FIELD_HEADER)/SAMPLE_WIDTH
+    let bytes = w*h*4
+    if !d.reserve(SAMPLES,MAX_SAMPLES*48) || !d.reserve(DENSITY,bytes) ||
+        !d.reserve(BULK,(w/4+4)*(h/4+4)*4) || !d.output(bytes) { return false }
+    d.packed.clear()
+    for i in 0..FIELD_HEADER { d.packed.push(samples[i].to_f32()) }
+    for i in 0..count {
+        let start = FIELD_HEADER+i*SAMPLE_WIDTH
+        for j in 0..SAMPLE_WIDTH { d.packed.push(samples[start+j].to_f32()) }
+        for j in 0..3u64 { d.packed.push(0.0) }
+    }
+    let x = ((w+15)/16).to_u32()
+    let y = ((h+15)/16).to_u32()
+    let data = d.packed.view_of()
+    if Gpu.upload(data[FIELD_HEADER..data.len()]) != 0 ||
+       Gpu.dispatch(BUILD,x,y,[w.to_i32(),h.to_i32(),count.to_i32()],[]) != 0 ||
+       Gpu.dispatch(SHADE,x,y,[w.to_i32(),h.to_i32()],data[0..FIELD_HEADER]) != 0 { return false }
+    if d.pixels.len() < bytes { d.pixels = Vec.zeroed_u8(bytes) }
+    if Gpu.read(mut d.pixels.items.slice_mut(0,bytes)) != 0 { return false }
+    for i in 0..(w*h) {
+        rgb[i*3] = d.pixels[i*4]
+        rgb[i*3+1] = d.pixels[i*4+1]
+        rgb[i*3+2] = d.pixels[i*4+2]
+    }
+    true
+}
+
+// One disjoint region per tile and a single readback for the whole batch.
+priv fn draw_glass(mut b: ComputeBatch) -> bool needs { Gpu } {
+    let bytes = b.area*4
+    if !b.device.output(bytes) { return false }
+    for i in 0..b.tiles.len() {
+        let crop = b.tiles[i].crop
+        let x = ((crop.w+15)/16).to_u32()
+        let y = ((crop.h+15)/16).to_u32()
+        b.device.packed.clear()
+        for j in 0..TILE_WIDTH { b.device.packed.push(b.panels[i*TILE_WIDTH+j].to_f32()) }
+        if Gpu.dispatch(GLASS,x,y,[(crop.offset/4).to_i32()],b.device.packed.view_of()) != 0 { return false }
+    }
+    if b.rgba.len() < bytes { b.rgba = Vec.zeroed_u8(bytes) }
+    Gpu.read(mut b.rgba.items.slice_mut(0,bytes)) == 0
+}

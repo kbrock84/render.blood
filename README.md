@@ -33,7 +33,9 @@ When adding an example, register its directory in [workspace.blood](workspace.bl
 
 Liquid and Braki automatically try an offscreen OpenGL 4.3 compute context through EGL on Linux and WSL. Liquid accelerates density, surface normals and lighting, including spray after a cut. Braki batches the visible glass panels, reflections, rims and bloom into one readback. Physics, text, wire animation, compositing and Kitty transmission still run on the CPU.
 
-The native bridge loads the graphics libraries at runtime. A missing library, unsupported context, software rasterizer or shader failure selects CPU rendering. If a dispatch or readback fails, the app repaints the affected work on the CPU and stays there for the session. Both backends require a Kitty graphics terminal to display frames.
+[Blood](src/driver.blood) selects the backend, sizes buffers, prepares uniforms, schedules compute passes and handles fallback. The [native bridge](gpu/backend.c) loads EGL and OpenGL at runtime and keeps driver handles and mapped pointers private. The host application needs no `std.Unsafe` grant.
+
+If the calling thread already has a current EGL context, the renderer leaves it bound and uses the CPU. Missing drivers, software rasterizers and shader failures also select the CPU. A failed dispatch or readback immediately releases the private context and buffers. The app repaints the affected work on the CPU and stays there for the session. Both backends require a Kitty graphics terminal to display frames.
 
 From the repository root after building, try
 
@@ -197,7 +199,7 @@ The runtime calls `prepare(mut scene, mut canvas)` before drawing while accelera
 
 The field and the glass batch each have an 8,294,400 pixel budget. Larger fields and excess panels use the CPU. The shader sources are embedded so installed apps can run from any directory. After editing `gpu/*.glsl`, run `python3 tools/shaders.py` and commit the regenerated header.
 
-After building both examples, run `python3 tools/check_backend.py` to compare decoded Kitty frames with forced CPU and software-driver fallback. Add `--require-gpu` to require successful hardware submissions for both examples.
+After building both examples on Linux or WSL, run `python3 tools/check_backend.py` to compare decoded Kitty frames with forced CPU rendering and automatic fallback. Add `--require-gpu` to require successful hardware submissions for both examples. Run `python3 tools/test_backend.py -v` for EGL coexistence and optimized Python regression tests. The EGL test uses a C compiler and skips if a surfaceless OpenGL 4.3 context is unavailable.
 
 ## Check the library and examples
 

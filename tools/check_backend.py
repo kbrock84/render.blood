@@ -17,6 +17,12 @@ ROOT = Path(__file__).resolve().parents[1]
 CHUNK = re.compile(rb"\x1b_G[^;]*?m=([01]);([^\x1b]*)\x1b\\")
 
 
+def require(condition, message):
+    # These are CLI acceptance criteria and must survive python -O.
+    if not condition:
+        raise SystemExit(message)
+
+
 def capture(name, **settings):
     env = dict(os.environ, TERM="xterm-kitty", RENDER_GPU_DEBUG="1", RENDER_CELL="")
     env.pop("RENDER_BACKEND", None)
@@ -51,8 +57,9 @@ def capture(name, **settings):
                         os.write(master, b"q")
                         done = True
                 log = proc.stderr.read().decode()
-                assert proc.returncode == 0 and saved == termios.tcgetattr(slave), log
-                assert data.endswith(b"\x1b[?1049l"), log
+                require(proc.returncode == 0, f"{name} exited with {proc.returncode}\n{log}")
+                require(saved == termios.tcgetattr(slave), f"{name} left the PTY modified")
+                require(data.endswith(b"\x1b[?1049l"), f"{name} did not restore the screen")
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -61,7 +68,7 @@ def capture(name, **settings):
         os.close(slave)
     count = data.count(b"a=T,")
     if name == "liquid":
-        assert b"PAUSED" in data and count >= 2
+        require(b"PAUSED" in data and count >= 2, "missing paused Liquid frame")
         data = data[data.index(b"PAUSED"):]
     payload = bytearray()
     for more, chunk in CHUNK.findall(data):
@@ -69,26 +76,31 @@ def capture(name, **settings):
         if more == b"0":
             break
     rgb = zlib.decompress(payload)
-    assert len(rgb) == (768*384 if name == "liquid" else 1280*720)*3
+    require(len(rgb) == (768*384 if name == "liquid" else 1280*720)*3,
+            f"{name} produced an unexpected frame size")
     return rgb, log, count
 
 
 def check(name, kernel, require_gpu):
     cpu, log, _ = capture(name, RENDER_BACKEND="cpu")
-    assert "CPU (requested)" in log, log
-    fallback, log, _ = capture(name, GALLIUM_DRIVER="llvmpipe", LIBGL_ALWAYS_SOFTWARE="true")
-    assert "CPU (hardware unavailable)" in log and cpu == fallback, log
+    require("CPU (requested)" in log, f"{name} ignored forced CPU mode\n{log}")
+    fallback, log, _ = capture(name, LIBGL_ALWAYS_SOFTWARE="1")
+    require("CPU (hardware unavailable)" in log and cpu == fallback,
+            f"{name} failed the software fallback check\n{log}")
     auto, log, count = capture(name)
     print(name, *[line for line in log.splitlines() if line.startswith("render.blood")])
     if "backend: GPU " not in log:
-        assert not require_gpu and "CPU (hardware unavailable)" in log and cpu == auto, log
+        require(not require_gpu, f"{name} required a GPU but selected CPU\n{log}")
+        require("CPU (hardware unavailable)" in log and cpu == auto,
+                f"{name} automatic fallback differs from forced CPU\n{log}")
         return
-    assert re.search(rf"{kernel}={count}\b", log) and "failed=0" in log, log
+    require(count > 0 and re.search(rf"{kernel}={count}\b", log) and "failed=0" in log,
+            f"{name} expected {count} completed {kernel} batches\n{log}")
     # Compare the actual frame after text, overlays and RGB quantization.
     errors = [abs(a-b) for a, b in zip(cpu, auto)]
     mean, peak = sum(errors)/len(errors), max(errors)
     print(f"{name} mean channel error {mean:.5f}/255, peak {peak}/255")
-    assert mean < .1 and peak <= 8
+    require(mean < .1 and peak <= 8, f"{name} GPU output differs from CPU")
 
 
 if __name__ == "__main__":

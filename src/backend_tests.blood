@@ -45,3 +45,32 @@ test "loss of a device invalidates tiles and allows immediate CPU painting" {
     c.glass(r,style)
     assert c.rgb[3*(10*64+8)] > 0
 }
+
+test "a failed dispatch drops both staging buffers and disables retries" {
+    let c = Canvas.create(64,48,64.0)
+    c.compute.enabled = true
+    c.compute.fields = 3
+    c.compute.batches = 7
+    c.compute.device.capacity = Vec.filled<u64>(5,64*48*4)
+    c.compute.device.pixels = Vec.zeroed_u8(64*48*4)
+    c.compute.rgba = Vec.zeroed_u8(64*48*4)
+    c.prepare_glass(rect(3.0,4.0,23.0,17.0),Glass { tint: 0x55cc33 })
+    provide { Gpu } {
+        Gpu.stop()
+        submit(mut c)
+        submit(mut c)
+    }
+    assert c.compute.failed && !c.compute.enabled && !c.compute.ready
+    assert c.compute.fields == 3 && c.compute.batches == 7
+    assert c.compute.device.capacity.is_empty() && c.compute.device.pixels.is_empty()
+    assert c.compute.rgba.is_empty() && c.compute.tiles.is_empty()
+    assert c.compute.panels.is_empty() && c.compute.area == 0
+}
+
+test "software renderers cannot count as GPU acceleration" {
+    assert !hardware("") && !hardware("llvmpipe (LLVM 18, 256 bits)")
+    assert !hardware("softpipe") && !hardware("D3D12 (Microsoft Basic Render Driver)")
+    assert !hardware("SwiftShader") && !hardware("Software Rasterizer")
+    assert hardware("D3D12 (AMD Radeon RX 5500 XT)")
+    assert hardware("NVIDIA GeForce RTX 5060 Ti/PCIe/SSE2")
+}
