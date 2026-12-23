@@ -67,9 +67,9 @@ Use the `render.blood` namespace. The interactive host needs `std.sys.Tty`, `std
 
 ## Your first application
 
-This complete ~client.main~ draws a label. Click to change its color or press Escape to quit. The app owns its state and the runtime owns the terminal.
+This complete `client.main` draws a label. Click to change its color or press Escape to quit. The app owns its state and the runtime owns the terminal.
 
-~~~blood
+```blood
 namespace client
 
 pub struct Demo { font: render.blood.OutlineFont, active: bool = false }
