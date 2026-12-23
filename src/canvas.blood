@@ -30,6 +30,11 @@ pub struct Canvas {
     height: u64
     scale: f64
     rgb: Vec<u8>
+    frame_ns: u64 = 0
+    animate: bool = false
+    // Set only when every change since the last full frame is inside this
+    // logical rectangle (including the previous position of moving objects).
+    patch: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
 }
 
 pub fn Canvas.create(width: u64, height: u64, logical_width: f64) -> Canvas {

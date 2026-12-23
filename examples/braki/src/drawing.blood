@@ -1,0 +1,113 @@
+namespace braki
+
+priv const TEXT: u32 = 0xf0eef9
+priv const MUTED: u32 = 0xaaa8bd
+priv const LILAC: u32 = 0xb69aff
+priv const BORDER: u32 = 0x1f1e2a
+
+priv fn inset(r: render.blood.Rect, d: f64) -> render.blood.Rect {
+    area(r.x + d, r.y + d, r.w - 2.0 * d, r.h - 2.0 * d)
+}
+
+priv fn centered(mut c: render.blood.Canvas, s: Board, r: render.blood.Rect, t: str, h: f64, color: u32) {
+    let x = r.x + (r.w - s.font.measure(t, h)) * 0.5
+    c.label(s.font, pt(x, r.y + (r.h - h) * 0.5), t, h, color)
+}
+
+priv fn icon(mut c: render.blood.Canvas, p: render.blood.V2, z: f64, k: u64) {
+    let col = accent(k)
+    let a = 7.0 * z
+    let w = 1.55 * z
+    let x = p.x
+    let y = p.y
+    let l = pt(x - a, y)
+    let r = pt(x + a, y)
+    let t = pt(x, y - a)
+    let b = pt(x, y + a)
+    let tl = pt(x - a, y - a)
+    let tr = pt(x + a, y - a)
+    let bl = pt(x - a, y + a)
+    let br = pt(x + a, y + a)
+    if k == 0 || k == 1 || k == 6 {
+        c.stroke(tl, tr, w, col, 1.0)
+        c.stroke(tr, br, w, col, 1.0)
+        c.stroke(bl, tl, w, col, 1.0)
+        c.stroke(bl, br, w, col, 1.0)
+        if k == 1 {
+            c.stroke(pt(x - 4.0*z, y - 3.0*z), p, w, col, 1.0)
+            c.stroke(pt(x - 4.0*z, y + 3.0*z), p, w, col, 1.0)
+            c.stroke(pt(x + z, y + 3.0*z), pt(x + 4.0*z, y + 3.0*z), w, col, 1.0)
+        } else {
+            c.stroke(pt(x - 4.0*z, y - 2.0*z), pt(x + 4.0*z, y - 2.0*z), w, col, 1.0)
+            c.stroke(pt(x - 4.0*z, y + 2.0*z), pt(x + z, y + 2.0*z), w, col, 1.0)
+            if k == 6 { c.stroke(bl, pt(x - 3.0*z, y + 10.0*z), w, col, 1.0) }
+        }
+    } else if k == 2 {
+        c.panel(area(l.x, y - 5.0*z, 2.0*a, 11.0*z), 3.0*z, col)
+        c.panel(area(l.x + w, y - 3.5*z, 11.0*z, 8.0*z), 2.0*z, 0x211934)
+        c.disc(pt(x - 2.5*z, y), z, col, 1.0)
+        c.disc(pt(x + 2.5*z, y), z, col, 1.0)
+        c.stroke(t, pt(x, y - 5.0*z), w, col, 1.0)
+        c.disc(pt(x, y - 8.0*z), w, col, 1.0)
+    } else if k == 3 || k == 4 {
+        let dy = if k == 3 { 2.5*z } else { 0.0 }
+        c.stroke(l, t, w, col, 1.0)
+        c.stroke(t, r, w, col, 1.0)
+        c.stroke(l, pt(x, b.y - dy), w, col, 1.0)
+        c.stroke(r, pt(x, b.y - dy), w, col, 1.0)
+        if k == 3 {
+            c.stroke(pt(l.x, y + 4.0*z), pt(x, b.y + z), w, col, 1.0)
+            c.stroke(pt(r.x, y + 4.0*z), pt(x, b.y + z), w, col, 1.0)
+        } else { c.disc(p, w, col, 1.0) }
+    } else if k == 5 {
+        c.stroke(bl, tr, w, col, 1.0)
+        c.stroke(t, tr, w, col, 1.0)
+        c.stroke(r, tr, w, col, 1.0)
+        c.stroke(b, br, w, col, 1.0)
+    } else {
+        c.ring(p, a, w, col, 1.0)
+        c.stroke(pt(x - 3.0*z, y), pt(x - z, y + 2.0*z), w, col, 1.0)
+        c.stroke(pt(x - z, y + 2.0*z), pt(x + 3.0*z, y - 2.0*z), w, col, 1.0)
+    }
+}
+
+priv fn draw_card(mut c: render.blood.Canvas, s: Board, i: u64) {
+    let r = s.card(i)
+    let z = s.view.zoom
+    let n = s.nodes[i]
+    let col = accent(n.kind)
+    let active = i == s.selected || i == s.source
+    let hovered = s.hot == i
+    let lamp = if s.on_board() { 1.0 } else { 0.0 }
+    let focus = if active { 1.0 } else if hovered { 0.62 } else { 0.0 }
+    c.glass(r, render.blood.Glass { tint: col, focus, power: lamp, lamp: s.mouse, zoom: z })
+    let mid = r.y + r.h*0.5
+    icon(mut c, pt(r.x + 23.0*z, mid), z*0.97, n.kind)
+    let name = if s.editing && i == s.selected { s.draft.clone() } else { n.label.clone() }
+    let h = 16.8f64.min(16.8 * (r.w/z-54.0) / s.font.measure(name, 16.8).max(1.0)) * z
+    let x = r.x + 39.0*z
+    if s.editing && i == s.selected && s.replace_label {
+        c.panel(area(x-2.0, mid-h*0.6, s.font.measure(name, h)+5.0, h*1.2), 1.0, 0x695796)
+    }
+    let group = n.kind == 3 && !s.editing
+    let line = if group { mid-9.0*z } else { mid }
+    c.label(s.font, pt(x, line-h*0.5), name, h, TEXT)
+    if group {
+        let count = 0u64
+        for w in s.wires { if w.a == i || w.b == i { count += 1 } }
+        c.label(s.font, pt(x, mid+2.0*z), "$count links", 14.0*z, MUTED)
+    }
+    if s.editing && i == s.selected {
+        c.panel(area(x + s.font.measure(name, h) + 2.0, mid - 10.0*z, 1.6, 20.0*z), 0.0, LILAC)
+    }
+    if hovered && s.tool == SELECT {
+        let p = pt(r.x+r.w, mid)
+        c.disc(p, 11.0, 0x100d19, 1.0)
+        c.disc(p, 9.4, LILAC, 1.0)
+        c.stroke(pt(p.x-3.6, mid),pt(p.x+3.6, mid),1.6,0x161222,1.0)
+        c.stroke(pt(p.x, mid-3.6),pt(p.x, mid+3.6),1.6,0x161222,1.0)
+    } else if active {
+        c.disc(pt(r.x, mid), 4.0, col, 1.0)
+        c.disc(pt(r.x+r.w, mid), 4.0, col, 1.0)
+    }
+}

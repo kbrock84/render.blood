@@ -1,0 +1,9 @@
+Package {
+    name: "braki"
+    entry: "braki.main"
+    ffi: .Some { value: Ffi {} }
+    deps: [
+        Dep { name: "render.blood", source: .Path { path: "../.." }, caps: [.Env, .Stdio, .Tty], allow_ffi: true }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+    ]
+}

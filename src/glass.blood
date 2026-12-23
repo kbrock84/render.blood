@@ -1,0 +1,120 @@
+namespace render.blood
+
+pub fn Pigment.mix(a: Pigment, b: Pigment, weight: f64) -> Pigment {
+    let t = unit_value(weight)
+    Pigment { r: a.r+(b.r-a.r)*t, g: a.g+(b.g-a.g)*t, b: a.b+(b.b-a.b)*t }
+}
+
+pub fn Pigment.rgb24(p: Pigment) -> u32 {
+    (channel(p.r).to_u32() << 16) | (channel(p.g).to_u32() << 8) | channel(p.b).to_u32()
+}
+
+@derive(Copy)
+pub struct Glass {
+    tint: u32
+    focus: f64 = 0.0
+    power: f64 = 0.0
+    lamp: V2 = V2 { x: 0.0, y: 0.0 }
+    zoom: f64 = 1.0
+}
+
+// A compact radial pool with a flat derivative at its center and boundary.
+pub fn Canvas.light(mut c: Canvas, at: V2, radius: f64, color: u32, intensity: f64) {
+    if radius <= 0.0 || intensity <= 0.0 { return }
+    let r = radius*c.scale
+    let p = at.times(c.scale)
+    let tint = pigment(color)
+    for y in bound_index(p.y-r, c.height)..bound_index(p.y+r+1.0, c.height) {
+        let dy = (y.to_f64()+0.5-p.y)/r
+        let span = r*((1.0-dy*dy).max(0.0)).sqrt()
+        for x in bound_index(p.x-span, c.width)..bound_index(p.x+span+1.0, c.width) {
+            let dx = (x.to_f64()+0.5-p.x)/r
+            let falloff = (1.0-dy*dy-dx*dx).max(0.0)
+            c.pixel(x, y, tint, intensity*falloff*falloff*falloff*falloff)
+        }
+    }
+}
+
+priv fn sky(v: f64) -> f64 {
+    if v < 0.08 { return 0.132 - v*0.98 }
+    if v < 0.48 { return 0.0536 - (v-0.08)*0.115 }
+    if v < 0.94 { return 0.0076 + (v-0.48)*0.045 }
+    0.0283 + (v-0.94)*1.25
+}
+
+priv fn reflection(u: f64, v: f64) -> f64 {
+    let t = (u + v*0.2)/1.04
+    if t < 0.12 { return unit_value(t/0.12)*0.072 }
+    if t < 0.21 { return (0.21-t)*0.8 }
+    unit_value((t-0.8)/0.17)*0.072
+}
+
+// Cool overhead light, a diagonal window and a split specular rim. Bloom
+// is evaluated from distance to the silhouette, without a blur framebuffer.
+pub fn Canvas.glass(mut c: Canvas, r: Rect, style: Glass) {
+    if r.w <= 0.0 || r.h <= 0.0 || style.zoom <= 0.0 { return }
+    let tint = pigment(style.tint)
+    let focus = unit_value(style.focus)
+    let z = style.zoom
+    let gap = xy((r.x-style.lamp.x).max(style.lamp.x-r.x-r.w).max(0.0),
+                 (r.y-style.lamp.y).max(style.lamp.y-r.y-r.h).max(0.0))
+    let proximity = unit_value(1.0-gap.norm()/(190.0*z))
+    let bloom = proximity*proximity*unit_value(style.power)
+    let center = xy(r.x+r.w*0.5, r.y+r.h*0.5)
+    let source = center.plus(style.lamp.minus(center).times(0.76))
+    let blur = (4.0+3.5*focus+2.5*bloom)*z
+    let rim = (0.83+0.25*focus)*z
+    let pad = 3.0*blur + 1.0/c.scale
+    let from = bound_index((r.x-pad)*c.scale, c.width)
+    let stop = bound_index((r.x+r.w+pad)*c.scale+1.0, c.width)
+    let body = pigment(0x05060b).mix(tint, 0.061+0.077*bloom+0.052*focus)
+    for y in bound_index((r.y-pad)*c.scale,c.height)..bound_index((r.y+r.h+pad)*c.scale+1.0,c.height) {
+        let py = (y.to_f64()+0.5)/c.scale
+        let dy = (py-center.y).abs()-r.h*0.5
+        let v = unit_value((py-r.y)/r.h)
+        let base = body.mix(pigment(0xd0deff), sky(v))
+        for x in from..stop {
+            let px = (x.to_f64()+0.5)/c.scale
+            let dx = (px-center.x).abs()-r.w*0.5
+            let d = if dx > 0.0 && dy > 0.0 { (dx*dx+dy*dy).sqrt() } else { dx.max(dy) }
+            let dist = d/blur
+            let roll = 1.0/(1.0+dist*dist*0.5)
+            let glow = roll*roll*roll * (0.104+0.25*focus+0.19*bloom)
+            let edge = unit_value((rim-d.abs())*c.scale+0.5)
+            if d > 0.0 && edge == 0.0 {
+                c.pixel(x,y,tint,glow)
+                continue
+            }
+            let u = unit_value((px-r.x)/r.w)
+            let surface = base.mix(pigment(0xc8dbff), reflection(u,v)).mix(tint, glow*0.66)
+            let shine = 0.0
+            if bloom > 0.0 {
+                let lx = (px-source.x)/z
+                let ly = (py-source.y)/z
+                let a = (lx*0.94+ly*0.342)/103.0
+                let b = (ly*0.94-lx*0.342)/158.0
+                let t = unit_value(1.0-(a*a+b*b).sqrt())
+                shine = t*t*bloom
+                surface = surface.mix(pigment(0x9d42ff),shine*0.16)
+                surface = surface.mix(pigment(0xefd4ff),shine*shine*0.066)
+            }
+            if edge > 0.0 {
+                let t = (u + 0.22*v)/1.0484
+                let white = unit_value(1.0-t/0.28).max(unit_value(1.0-(t-0.93).abs()/0.18))
+                let shadow = unit_value(1.0-(t-0.43).abs()/0.29)
+                let border = tint.mix(pigment(0x03051b),0.46*shadow+0.068)
+                border = border.mix(pigment(0xf1f7ff),white*white*0.74)
+                border = border.mix(pigment(0xffeaff),shine*0.55+focus*0.13)
+                if d > 0.0 {
+                    c.pixel(x,y,border,edge+(1.0-edge)*glow)
+                    continue
+                }
+                surface = surface.mix(border,edge)
+            }
+            let i = (y*c.width+x)*3
+            c.rgb[i] = channel(surface.r)
+            c.rgb[i+1] = channel(surface.g)
+            c.rgb[i+2] = channel(surface.b)
+        }
+    }
+}

@@ -1,0 +1,66 @@
+namespace render.blood
+
+// Drawing, picking and constant-speed animation share the same flattened path.
+pub struct Path2D {
+    points: Vec<V2> = []
+    lengths: Vec<f64> = []
+    length: f64 = 0.0
+}
+
+pub fn Path2D.line_to(mut path: Path2D, p: V2) {
+    if !path.points.is_empty() {
+        let distance = p.minus(path.points[path.points.len()-1]).norm()
+        if distance < 0.00001 { return }
+        path.length += distance
+    }
+    path.points.push(p)
+    path.lengths.push(path.length)
+}
+
+pub fn Path2D.bend(mut path: Path2D, a: V2, b: V2, d: V2, radius: f64) {
+    let ab = a.minus(b)
+    let db = d.minus(b)
+    let rad = (ab.norm().min(db.norm()) * 0.9).min(radius.max(0.0))
+    let start = b.plus(ab.limit(rad))
+    let end = b.plus(db.limit(rad))
+    path.line_to(a)
+    path.line_to(start)
+    if rad > 0.00001 {
+        for i in 1..9u64 {
+            let t = i.to_f64()/8.0
+            path.line_to(start.times((1.0-t)*(1.0-t)).plus(b.times(2.0*t*(1.0-t))).plus(end.times(t*t)))
+        }
+    }
+    path.line_to(d)
+}
+
+pub fn Path2D.at(path: Path2D, distance: f64) -> V2 {
+    if path.points.is_empty() { return xy(0.0, 0.0) }
+    if distance <= 0.0 { return path.points[0] }
+    for i in 1..path.points.len() {
+        if distance <= path.lengths[i] {
+            let start = path.points[i-1]
+            let t = (distance-path.lengths[i-1])/(path.lengths[i]-path.lengths[i-1])
+            return start.plus(path.points[i].minus(start).times(t))
+        }
+    }
+    path.points[path.points.len()-1]
+}
+
+pub fn Path2D.near(path: Path2D, p: V2, radius: f64) -> bool {
+    if path.points.is_empty() || radius < 0.0 { return false }
+    if path.points[0].minus(p).norm() <= radius { return true }
+    for i in 1..path.points.len() {
+        let a = path.points[i-1]
+        let d = path.points[i].minus(a)
+        let q = p.minus(a)
+        let gap = q.minus(d.times(unit_value(q.dot(d)/d.dot(d))))
+        if gap.dot(gap) <= radius*radius { return true }
+    }
+    false
+}
+
+pub fn Canvas.trace(mut c: Canvas, path: Path2D, width: f64, hex: u32) {
+    if path.points.len() < 2 { return }
+    for i in 1..path.points.len() { c.stroke(path.points[i-1], path.points[i], width, hex, 1.0) }
+}

@@ -1,0 +1,80 @@
+namespace render.blood
+
+// One glyph for each printable ASCII character, starting at space. Use
+// font units with Y increasing downwards and closed paths for counters.
+@derive(Copy)
+pub struct FontEdge { a: V2, b: V2 }
+pub struct Glyph { advance: f64, edges: Vec<FontEdge> = [] }
+pub struct OutlineFont { height: f64, glyphs: Vec<Glyph> = [] }
+
+priv fn glyph_index(code: u8) -> u64 {
+    if code >= 32 && code <= 126 { code.to_u64() - 32 } else { 31 }
+}
+
+pub fn OutlineFont.measure(font: OutlineFont, text: str, height: f64) -> f64 {
+    if font.height <= 0.0 || font.glyphs.len() < 95 || height <= 0.0 { return 0.0 }
+    let width = 0.0
+    for i in 0..text.len() { width += font.glyphs[glyph_index(text.byte(i))].advance }
+    width * height / font.height
+}
+
+// Sample vertically and integrate horizontal spans exactly. Accumulate
+// coverage before blending, so thin strokes do not darken at intersections.
+priv fn glyph_row(mut cuts: Vec<f64>, glyph: Glyph, y: f64, left: f64, scale: f64) {
+    cuts.clear()
+    for edge in glyph.edges {
+        let a = edge.a
+        let b = edge.b
+        if (a.y > y) == (b.y > y) { continue }
+        let x = left + scale * (a.x + (y-a.y) * (b.x-a.x) / (b.y-a.y))
+        let i = cuts.len()
+        cuts.push(x)
+        while i > 0 && cuts[i-1] > x {
+            cuts.swap(i, i-1)
+            i -= 1
+        }
+    }
+}
+
+pub fn Canvas.label(mut c: Canvas, font: OutlineFont, pos: V2, text: str, height: f64, hex: u32) {
+    if font.height <= 0.0 || font.glyphs.len() < 95 || height <= 0.0 { return }
+    let color = pigment(hex)
+    let scale = height * c.scale / font.height
+    let top = (pos.y * c.scale + 0.5).floor()
+    let left = pos.x * c.scale
+    let cuts: Vec<f64> = []
+    let coverage = Vec.filled<f64>(c.width, 0.0)
+    for i in 0..text.len() {
+        let g = font.glyphs[glyph_index(text.byte(i))]
+        if left >= c.width.to_f64() { break }
+        for y in bound_index(top, c.height)..bound_index(top + height*c.scale + 1.0, c.height) {
+            let lo = c.width
+            let hi = 0u64
+            for sample in 0..6u64 {
+                let row = y.to_f64() - top + (sample.to_f64() + 0.5)/6.0
+                glyph_row(mut cuts, g, row/scale, left, scale)
+                let j = 0u64
+                while j+1 < cuts.len() {
+                    let a = cuts[j]
+                    let b = cuts[j+1]
+                    let start = bound_index(a, c.width)
+                    let stop = bound_index(b + 1.0, c.width)
+                    lo = std.num.min(lo, start)
+                    hi = std.num.max(hi, stop)
+                    for x in start..stop {
+                        let px = x.to_f64()
+                        coverage[x] += b.min(px+1.0) - a.max(px)
+                    }
+                    j += 2
+                }
+            }
+            if lo < hi {
+                for x in lo..hi {
+                    c.pixel(x, y, color, coverage[x] / 6.0)
+                    coverage[x] = 0.0
+                }
+            }
+        }
+        left += g.advance * scale
+    }
+}

@@ -1,0 +1,89 @@
+namespace render.blood
+
+// Half-open bounds let adjacent controls share an edge without double hits.
+@derive(Copy)
+pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+pub fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect { Rect { x, y, w, h } }
+pub fn Rect.contains(r: Rect, p: V2) -> bool {
+    p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
+}
+
+pub fn Canvas.panel(mut c: Canvas, r: Rect, radius: f64, hex: u32, opacity: f64 = 1.0) {
+    if r.w <= 0.0 || r.h <= 0.0 || opacity <= 0.0 { return }
+    let a = xy(r.x, r.y).times(c.scale)
+    let b = xy(r.x + r.w, r.y + r.h).times(c.scale)
+    let rad = radius.max(0.0).min(r.w.min(r.h) * 0.5) * c.scale
+    let color = pigment(hex)
+    let red = channel(color.r)
+    let green = channel(color.g)
+    let blue = channel(color.b)
+    let first = bound_index(a.x, c.width)
+    let last = bound_index(b.x + 1.0, c.width)
+    let solid_left = bound_index(a.x + rad + 1.0, c.width)
+    let solid_right = bound_index(b.x - rad, c.width)
+    for y in bound_index(a.y, c.height)..bound_index(b.y + 1.0, c.height) {
+        let py = y.to_f64() + 0.5
+        let dy = (a.y - py).max(py - b.y) + rad
+        // Bypass distance and blending work across opaque interior spans.
+        let x = first
+        while x < last {
+            if opacity >= 1.0 && dy <= rad - 0.5 && x >= solid_left && x < solid_right {
+                while x < solid_right {
+                    let i = (y*c.width + x)*3
+                    c.rgb[i] = red
+                    c.rgb[i+1] = green
+                    c.rgb[i+2] = blue
+                    x += 1
+                }
+                continue
+            }
+            let px = x.to_f64() + 0.5
+            let dx = (a.x - px).max(px - b.x) + rad
+            let d = if dx > 0.0 && dy > 0.0 { (dx * dx + dy * dy).sqrt() } else { dx.max(dy) }
+            c.pixel(x, y, color, opacity * unit_value(rad + 0.5 - d))
+            x += 1
+        }
+    }
+}
+
+// The anchor remains fixed on screen during zoom.
+@derive(Copy)
+pub struct View2D { offset: V2, zoom: f64 = 1.0 }
+pub fn View2D.screen(v: View2D, p: V2) -> V2 { p.times(v.zoom).plus(v.offset) }
+pub fn View2D.world(v: View2D, p: V2) -> V2 { p.minus(v.offset).times(1.0 / v.zoom) }
+pub fn View2D.zoom_at(mut v: View2D, anchor: V2, zoom: f64) {
+    if zoom <= 0.0 { return }
+    let at = v.world(anchor)
+    v.zoom = zoom
+    v.offset = anchor.minus(at.times(zoom))
+}
+
+// Trim each elbow by the shorter adjacent span, then round with a quadratic.
+pub fn Canvas.elbow(mut c: Canvas, a: V2, b: V2, d: V2,
+    width: f64, col: u32, radius: f64 = 10.0) {
+    let path = Path2D {}
+    path.bend(a, b, d, radius)
+    c.trace(path, width, col)
+}
+
+// Fill a triangular arrowhead with one coverage evaluation per pixel.
+pub fn Canvas.arrowhead(mut c: Canvas, tip: V2, direction: V2, length: f64, width: f64, hex: u32) {
+    let magnitude = direction.norm()
+    if length <= 0.0 || width <= 0.0 || magnitude <= 0.0 { return }
+    let dir = direction.times(1.0/magnitude)
+    let p = tip.times(c.scale)
+    let depth = length*c.scale
+    let radius = width*c.scale*0.5
+    let side = (depth*depth + radius*radius).sqrt()
+    let span = side + 1.0
+    let color = pigment(hex)
+    for y in bound_index(p.y-span, c.height)..bound_index(p.y+span, c.height) {
+        for x in bound_index(p.x-span, c.width)..bound_index(p.x+span, c.width) {
+            let delta = p.minus(xy(x.to_f64()+0.5, y.to_f64()+0.5))
+            let along = delta.dot(dir)
+            let across = (delta.x*dir.y - delta.y*dir.x).abs()
+            let edge = (along*radius - across*depth) / side
+            c.pixel(x, y, color, unit_value(0.5 + edge.min(depth-along)))
+        }
+    }
+}

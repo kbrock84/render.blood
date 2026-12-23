@@ -23,6 +23,25 @@ priv fn hud<T: GraphicScene>(scene: T, w: u64, h: u64, paused: bool) -> str {
 // frames. No repeated writes while paused or when the viewport is too small.
 pub fn run_graphics<T: GraphicScene>(mut scene: T, mut c: Canvas)
     needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    drive(mut scene, mut c, false, draw_frame<T>, graphics_key<T>, graphics_pointer<T>, simulate<T>, hud<T>)?
+}
+
+priv fn draw_frame<T: GraphicScene>(mut s: T, mut c: Canvas) { s.draw_scene(mut c) }
+priv fn graphics_key<T: GraphicScene>(mut s: T, key: u32) -> bool {
+    if key == 'q' || key == 27 { return true }
+    s.key_scene(key)
+    false
+}
+priv fn graphics_pointer<T: GraphicScene>(mut s: T, x: f64, y: f64, kind: u8, button: u8) -> bool {
+    s.pointer_scene(xy(x, y), kind, button)
+    true
+}
+
+priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
+    draw: fn(mut T, mut Canvas), key: fn(mut T, u32) -> bool,
+    pointer: fn(mut T, f64, f64, u8, u8) -> bool,
+    tick: fn(mut T, mut u64, u64), header: fn(T, u64, u64, bool) -> str)
+    needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let fd = std.os.from_raw(0i32)
     defer { let _ = std.os.into_raw(move fd) }
     let saved = std.sys.Tty.raw_mode(fd)?
@@ -37,6 +56,11 @@ pub fn run_graphics<T: GraphicScene>(mut scene: T, mut c: Canvas)
     let decoder = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, 1, 1)
     let input = std.bytes.Bytes.new()
     let bounds = xy(c.width.to_f64() / c.scale, c.height.to_f64() / c.scale)
+    let patches = ui && (std.sys.Env.var("RENDER_FULL_FRAMES") ?? "") != "1"
+    let manual = if ui { cell_override(std.sys.Env.var("RENDER_CELL") ?? "") } else { xy(0.0, 0.0) }
+    let reply = xy(0.0, 0.0)
+    let queried = false
+    let measured = false
     let due = last
     let lag = 0u64
     let paused = false
@@ -50,10 +74,19 @@ pub fn run_graphics<T: GraphicScene>(mut scene: T, mut c: Canvas)
         let size = std.sys.Tty.winsize(fd)?
         let w = size.cols.to_u64()
         let h = size.rows.to_u64()
-        let v = viewport(size, bounds.x / bounds.y)
+        let changed = w != old_w || h != old_h || old_px != size.x_pixels || old_py != size.y_pixels
+        let tty = tty_cell(size)
+        if changed { queried = ui && manual.x == 0.0 && tty.x == 0.0 }
+        if changed && queried {
+            std.sys.Stdio.write_out("\x1b[16t\x1b[14t")?
+            queried = true
+        }
+        let cell = if manual.x > 0.0 { manual } else if tty.x > 0.0 { tty } else { reply }
+        let v = fit_cells(w, h, cell, bounds.x / bounds.y, if ui { 0 } else { 4 })
         let active = v.rows > 0 && v.cols > 0
         let now = std.perf.now_ns()
-        if w != old_w || h != old_h || old_px != size.x_pixels || old_py != size.y_pixels {
+        if changed || measured {
+            measured = false
             let remove = stream.erase()
             std.sys.Stdio.write_out("$remove$CLEAR_STAGE")?
             old_w = w
@@ -61,26 +94,36 @@ pub fn run_graphics<T: GraphicScene>(mut scene: T, mut c: Canvas)
             old_px = size.x_pixels
             old_py = size.y_pixels
             caption.clear()
-            if !active { std.sys.Stdio.write_out("Resize to 36x12   q quit")? }
-            due = now
+            if !active {
+                let hint = if ui { "Resize to 36x12   Ctrl-C quit" } else { "Resize to 36x12   q quit" }
+                std.sys.Stdio.write_out(hint)?
+            }
+            // Give a missing pixel report one short round trip before
+            // presenting a fallback. Later replies still correct the view.
+            due = if changed && queried && cell.x == 0.0 { now + 65000000 } else { now }
             redraw = true
         }
-        if active && !paused { simulate(mut scene, mut lag, now - last) }
+        if active && !paused && !ui { tick(mut scene, mut lag, now - last) }
         last = now
-        if active && now >= due && (!paused || redraw) {
-            let next = hud(scene, w, h, paused)
+        if active && now >= due && ((!paused && !ui) || redraw) {
+            let next = header(scene, w, h, paused)
             if next != caption {
                 std.sys.Stdio.write_out(next)?
                 caption = next
             }
-            scene.draw_scene(mut c)
-            stream.encode(c, v)
+            if ui { resize_ui(mut c, bounds, v, cell) }
+            c.frame_ns = now
+            c.animate = false
+            c.patch = rect(0.0,0.0,0.0,0.0)
+            draw(mut scene, mut c)
+            if patches { stream.present(c, v) }
+            else { stream.encode(c, v) }
             std.sys.Stdio.write_out(stream.packet)?
-            due = now + FRAME_NS
-            redraw = false
+            due = now + (if ui { 16666667u64 } else { FRAME_NS })
+            redraw = ui && c.animate
         }
         let current = std.perf.now_ns()
-        let timeout = if !active || (paused && !redraw) { 90i32 }
+        let timeout = if !active || ((paused || ui) && !redraw) { 90i32 }
             else if due > current { ((due - current + 999999) / 1000000).to_i32() } else { 0i32 }
         if decoder.esc_due != 0 { timeout = 26i32 }
         let ready = std.os.term_poll(0i32, 1i16, timeout)
@@ -94,16 +137,29 @@ pub fn run_graphics<T: GraphicScene>(mut scene: T, mut c: Canvas)
             let ev = decoder.read_event(input.view_of())
             if ev is .None { break }
             if ev is .Key { code, kind, mods, .. } && kind != terminal.KEY_RELEASE {
-                if code == 'q' || code == 27 || (mods & terminal.MOD_CTRL != 0 && code == 'c') { return }
-                if code == 'p' { paused = !paused; last = std.perf.now_ns() }
-                else { scene.key_scene(code) }
+                if mods & terminal.MOD_CTRL != 0 && code == 'c' { return }
+                if !ui && code == 'p' { paused = !paused; last = std.perf.now_ns() }
+                else if key(mut scene, code) { return }
                 redraw = true
             } else if ev is .Mouse { col, row, kind, button, sub_x, sub_y, .. } && active {
                 let x = col.to_f64() + sub_x.to_f64() / 256.0
                 let y = row.to_f64() + sub_y.to_f64() / 256.0
-                let pos = v.map_pointer(x, y, bounds)
-                scene.pointer_scene(pos, kind, button)
-                redraw = true
+                let extent = xy(c.width.to_f64() / c.scale, c.height.to_f64() / c.scale)
+                let pos = v.map_pointer(x, y, extent)
+                if pointer(mut scene, pos.x, pos.y, kind, button) { redraw = true }
+            } else if ev is .Unknown { span } && queried {
+                let off = span.off.to_u64()
+                let end = off + span.len.to_u64()
+                if end > decoder.rx.len() { continue }
+                let bytes = decoder.rx.view_of()[off..end]
+                let report = reported_cell(bytes, w, h)
+                if report.x > 0.0 {
+                    if bytes[2] == '6' { queried = false }
+                    if report.x != reply.x || report.y != reply.y {
+                        reply = report
+                        measured = true
+                    }
+                }
             }
         }
     }
