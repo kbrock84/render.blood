@@ -88,6 +88,10 @@ with subprocess.Popen([Path(__file__).with_name("braki").resolve()],
     try:
         initial = frame()
         assert not collect(0.12), "redrew without input"
+        # Pan Run tests past the left raster edge. A stuck glyph scanline
+        # would time out here before the return drag or any exit key.
+        assert frame(b"h\x1b[<0;91;15M\x1b[<32;41;15M\x1b[<0;41;15m") != initial
+        assert frame(b"\x1b[<0;41;15M\x1b[<32;91;15M\x1b[<0;91;15mv") == initial
         move = b"\x1b[<35;33;10M"
         assert frame(move) != initial
         os.write(master, move)
