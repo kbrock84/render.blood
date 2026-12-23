@@ -1,0 +1,31 @@
+namespace render.blood
+
+test "a zoom keeps the pointer over the same world position" {
+    let view = View2D { offset: xy(-10.0, 4.0), zoom: 0.5 }
+    let anchor = xy(90.0, 24.0)
+    let original = view.world(anchor)
+    assert original.x == 200.0 && original.y == 40.0
+    view.zoom_at(anchor, 2.0)
+    view.zoom_at(anchor, 0.0)
+    assert view.zoom == 2.0 && view.screen(original).minus(anchor).norm() < 0.0001
+}
+
+test "adjacent panels share one edge and clip to a scaled canvas" {
+    let c = Canvas.create(20, 20, 10.0)
+    let r = rect(-2.0, -2.0, 7.0, 7.0)
+    assert r.contains(xy(0.0, 0.0)) && !r.contains(xy(5.0, 4.0))
+    c.panel(r, 0.0, 0xff0000)
+    assert c.rgb[0] == 255 && c.rgb[27] == 255 && c.rgb[30] == 0
+    c.elbow(xy(-100.0, 6.0), xy(5.0, 6.0), xy(5.0, 25.0), 2.0, 0x00ff00, 1.0)
+    assert c.rgb[(18 * 20 + 10) * 3 + 1] == 255
+}
+
+test "text measurement and ink use the same advances" {
+    let font = BitmapFont { width: 1, height: 1, advances: Vec.zeroed_u8(95), coverage: Vec.zeroed_u8(95) }
+    font.advances[33] = 2
+    font.coverage[33] = 255
+    let c = Canvas.create(4, 1, 4.0)
+    c.label(font, xy(0.0, 0.0), "AA", 1.0, 0xffffff)
+    assert font.measure("AA", 1.0) == 4.0
+    assert c.rgb[0] == 255 && c.rgb[3] == 0 && c.rgb[6] == 255
+}

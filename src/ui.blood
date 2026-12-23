@@ -1,0 +1,22 @@
+namespace render.blood
+
+// Static applications own all key bindings except Ctrl-C. Return true from
+// key_ui to exit, or from pointer_ui when the display needs a redraw.
+pub trait UiScene {
+    fn draw_ui(mut scene: Self, mut target: Canvas);
+    fn key_ui(mut scene: Self, key: u32) -> bool;
+    fn pointer_ui(mut scene: Self, pos: V2, kind: u8, button: u8) -> bool;
+}
+
+priv fn draw_ui_frame<T: UiScene>(mut scene: T, mut c: Canvas) { scene.draw_ui(mut c) }
+priv fn ui_key<T: UiScene>(mut scene: T, code: u32) -> bool { scene.key_ui(code) }
+priv fn ui_pointer<T: UiScene>(mut scene: T, x: f64, y: f64, kind: u8, button: u8) -> bool {
+    scene.pointer_ui(xy(x, y), kind, button)
+}
+priv fn idle<T>(mut scene: T, mut lag: u64, elapsed: u64) {}
+priv fn no_hud<T>(scene: T, w: u64, h: u64, paused: bool) -> str { "" }
+
+pub fn run_ui<T: UiScene>(mut scene: T, mut c: Canvas)
+    needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    drive(mut scene, mut c, true, draw_ui_frame<T>, ui_key<T>, ui_pointer<T>, idle<T>, no_hud<T>)?
+}

@@ -1,0 +1,12 @@
+namespace braki
+impl render.blood.UiScene for Board {
+    fn draw_ui(mut scene: Self, mut target: render.blood.Canvas) { paint(mut target, scene) }
+    fn key_ui(mut scene: Self, key: u32) -> bool { scene.key(key) }
+    fn pointer_ui(mut scene: Self, pos: render.blood.V2, kind: u8, button: u8) -> bool { scene.pointer(pos, kind, button) }
+}
+pub fn main() -> u8 needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } {
+    let screen = render.blood.Canvas.create(1280, 720, 1280.0)
+    let board = pipeline()
+    render.blood.run_ui(mut board, mut screen) ?? return 1
+    0
+}

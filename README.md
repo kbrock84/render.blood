@@ -2,7 +2,10 @@
 
 A real-time CPU renderer for interactive terminal applications written in Blood. Draw to an RGB canvas, shade a scalar field, or rasterize 3D triangles. The runtime handles keyboard and mouse events, resizing and frame delivery through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).
 
-Try the [interactive liquid demo](examples/liquid). Drag the floating drops, press `x` to slice through them, or press `m` to see the particles behind the surface.
+## Examples
+
+- [Braki graph editor](examples/braki) lets you move and connect blocks, rename them, and inspect the generated diagram. It builds against the library in this checkout.
+- Try the [interactive liquid demo](examples/liquid). Drag the floating drops, press `x` to slice through them, or press `m` to see the particles behind the surface.
 
 ## Install
 
@@ -48,7 +51,15 @@ Implement [`GraphicScene`](src/scene.blood) on your application state. Advance t
 
 Call `render.blood.run_graphics(mut scene, mut canvas)?` from a function that can propagate `std.sys.IoError`. The runtime targets 120 simulation steps and 30 presentations per second. Output is synchronous, so actual throughput depends on the terminal and canvas size. Press `p` to pause or resume and `q`, Escape or Ctrl-C to leave.
 
-## Check the library
+## Build an editor
+
+Implement [`UiScene`](src/ui.blood) and call `render.blood.run_ui(mut scene, mut canvas)?` with the same capabilities as `run_graphics`. The UI fills the fitted viewport without a framework header or footer. It draws on startup, resize and key input. Return `true` from `pointer_ui` when the pointer changed something visible. Return `true` from `key_ui` to exit. Ctrl-C is reserved for exit, so text fields can handle keys like `p`, `q` and Escape themselves.
+
+The [UI drawing helpers](src/widgets.blood) use logical canvas coordinates. Reuse a `Rect` for `panel` and `contains`, round bends with `elbow`, and use `View2D.screen` and `View2D.world` to map drawing and input through the same positive zoom and offset. `zoom_at` keeps a point fixed during zoom.
+
+`Canvas.label` and `BitmapFont.measure` take a line height in logical units. Supply a fixed-size, row-major alpha mask per printable ASCII character, in byte order from space through tilde, with one advance per character. Other bytes use the question mark glyph. The [example atlas](examples/braki/src/font.blood) shows how to embed a font without a system font dependency.
+
+## Check the library and editor
 
 ```sh
 blood pkg fetch

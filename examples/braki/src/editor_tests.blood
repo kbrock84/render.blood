@@ -1,0 +1,50 @@
+namespace braki
+
+test "palette placement and dragging use zoomed world coordinates" {
+    let s = pipeline()
+    assert s.font.coverage.len() == 95 * 24 * 24
+    s.zoom(center(), 2.0)
+    s.press(pt(60.0, 240.0))
+    s.press(pt(480.0, 240.0))
+    assert s.nodes.len() == 8 && s.selected == 7 && s.hit(pt(480.0, 240.0)) == 7
+    let before = s.nodes[7].pos
+    s.press(pt(480.0, 240.0))
+    assert s.pointer(pt(520.0, 250.0), terminal.MOUSE_DRAG, 0)
+    assert !s.pointer(pt(520.0, 250.0), terminal.MOUSE_RELEASE, 0)
+    assert s.nodes[7].pos.x == before.x + 20.0 && s.nodes[7].pos.y == before.y + 5.0
+}
+
+test "keyboard connection toggles and deletion remaps surviving wires" {
+    let s = pipeline()
+    assert !s.key(terminal.KEY_TAB) && !s.key('c') && !s.key(terminal.KEY_TAB) && !s.key(13)
+    assert s.wires.len() == 7
+    s.link(0, 1)
+    s.link(1, 1)
+    assert s.wires.len() == 8
+    s.delete_selected()
+    assert s.nodes.len() == 6 && s.wires.len() == 6
+    for w in s.wires { assert w.a < s.nodes.len() && w.b < s.nodes.len() }
+    assert s.nodes[3].label == "Ready to ship?"
+    assert s.line(1) == "" && s.line(5) == "n3 = if[Ready to ship?]"
+}
+
+test "rename accepts hotkeys, commits to code view and supports cancellation" {
+    let s = pipeline()
+    s.press(pt(750.0, 161.0))
+    assert !s.key(13) && !s.key('q') && !s.key('p') && !s.key(13)
+    assert s.nodes[0].label == "qp" && s.line(2) == "n0 = io[qp]"
+    assert !s.key(13) && !s.key('x') && !s.key(27)
+    assert s.nodes[0].label == "qp" && s.key('q')
+}
+
+test "fitting and adding still work after deleting every node" {
+    let s = pipeline()
+    while !s.nodes.is_empty() {
+        s.selected = 0
+        s.delete_selected()
+    }
+    s.fit()
+    assert s.wires.is_empty() && s.hit(center()) == NONE
+    assert !s.key('5') && !s.key(13)
+    assert s.nodes[0].kind == 4 && s.hit(center()) == 0
+}

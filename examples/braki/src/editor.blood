@@ -1,0 +1,157 @@
+namespace braki
+
+priv fn chrome(mut c: render.blood.Canvas, r: render.blood.Rect) {
+    c.panel(r, 6.0, BORDER)
+    c.panel(inset(r, 1.0), 5.0, 0x0e0e15)
+}
+
+priv fn sidebar(mut c: render.blood.Canvas, s: Board) {
+    c.panel(area(0.0, 0.0, 220.0, 720.0), 0.0, 0x09090e)
+    c.panel(area(219.0, 0.0, 1.0, 720.0), 0.0, BORDER)
+    c.label(s.font, pt(18.0, 76.0), "D I A G R A M", 14.0, MUTED)
+    c.panel(area(10.0, 105.0, 198.0, 40.0), 4.0, 0x28203f)
+    c.panel(area(10.0, 105.0, 3.0, 40.0), 1.0, LILAC)
+    let a = pt(33.0, 120.0)
+    let b = pt(27.0, 130.0)
+    let d = pt(39.0, 130.0)
+    c.stroke(a, b, 1.3, LILAC, 1.0)
+    c.stroke(a, d, 1.3, LILAC, 1.0)
+    c.disc(a, 3.0, LILAC, 1.0)
+    c.disc(b, 3.0, LILAC, 1.0)
+    c.disc(d, 3.0, LILAC, 1.0)
+    c.label(s.font, pt(52.0, 115.0), "Release pipeline", 18.0, TEXT)
+    c.panel(area(0.0, 166.0, 219.0, 1.0), 0.0, BORDER)
+    c.label(s.font, pt(18.0, 190.0), "B L O C K S", 14.0, MUTED)
+    for i in 0..8u64 {
+        let r = palette(i)
+        if s.tool == ADD && s.kind == i { c.panel(r, 4.0, 0x28203f) }
+        icon(mut c, pt(33.0, r.y+20.0), 0.98, i)
+        c.label(s.font, pt(55.0, r.y+10.0), block_name(i), 18.0, TEXT)
+        let n = i+1
+        centered(mut c, s, area(172.0, r.y, 26.0, 40.0), "$n", 16.0, MUTED)
+    }
+    c.panel(area(0.0, 581.0, 219.0, 1.0), 0.0, BORDER)
+    c.label(s.font, pt(21.0, 604.0), "Tab", 17.0, LILAC)
+    c.label(s.font, pt(83.0, 604.0), "Next block", 17.0, MUTED)
+    c.label(s.font, pt(21.0, 637.0), "Esc", 17.0, LILAC)
+    c.label(s.font, pt(83.0, 637.0), "Cancel", 17.0, MUTED)
+    c.label(s.font, pt(21.0, 670.0), "Q", 17.0, LILAC)
+    c.label(s.font, pt(83.0, 670.0), "Quit", 17.0, MUTED)
+}
+
+priv fn header_bar(mut c: render.blood.Canvas, s: Board) {
+    c.panel(area(0.0, 0.0, 1280.0, 56.0), 0.0, 0x09090e)
+    c.panel(area(0.0, 55.0, 1280.0, 1.0), 0.0, BORDER)
+    c.panel(area(219.0, 0.0, 1.0, 56.0), 0.0, BORDER)
+    c.label(s.font, pt(17.0, 8.0), "[", 38.0, LILAC)
+    c.label(s.font, pt(31.0, 7.0), "braki", 38.0, TEXT)
+    c.label(s.font, pt(104.0, 8.0), "]", 38.0, LILAC)
+    c.label(s.font, pt(244.0, 17.0), "Release pipeline", 20.0, TEXT)
+    let nodes = s.nodes.len()
+    let wires = s.wires.len()
+    c.label(s.font, pt(969.0, 18.0), "$nodes blocks    /    $wires links", 17.0, MUTED)
+    for i in 0..2u64 {
+        let active = s.code == (i == 1)
+        let r = tab(i)
+        if active {
+            c.panel(r, 4.0, 0x271f40)
+            c.panel(area(r.x+4.0, r.y+36.0, r.w-8.0, 2.0), 1.0, LILAC)
+        }
+        centered(mut c, s, r, if i == 0 { "Canvas" } else { "</>  Code" }, 18.0, if active { 0xcdbaff } else { MUTED })
+    }
+    c.panel(fit_button(), 4.0, LILAC)
+    centered(mut c, s, fit_button(), "Fit   F", 18.0, 0x160e28)
+}
+
+priv fn controls(mut c: render.blood.Canvas, s: Board) {
+    chrome(mut c, area(242.0, 659.0, 208.0, 42.0))
+    let percent = (s.view.zoom*100.0+0.5).to_u64()
+    for i in 0..4u64 {
+        let name = match i { 0 => "-", 1 => "$percent%", 2 => "+", _ => "Fit" }
+        centered(mut c, s, zoom_button(i), name, if i == 0 || i == 2 { 24.0 } else { 16.0 }, TEXT)
+    }
+    chrome(mut c, area(537.0, 659.0, 430.0, 42.0))
+    for i in 0..5u64 {
+        let name = match i { 0 => "Select", 1 => "Pan", 2 => "Connect", 3 => "Rename", _ => "Delete" }
+        let active = if s.editing { i == 3 } else { s.tool == i && i <= 2 }
+        if active { c.panel(inset(tool_button(i), 4.0), 3.0, 0x382957) }
+        let col = if i >= 3 && s.selected == NONE { 0x797688 } else if active { 0xd7c8ff } else { TEXT }
+        centered(mut c, s, tool_button(i), name, 16.0, col)
+    }
+    let msg = if s.editing { "Edit label     /     Enter to apply     /     Esc to cancel" }
+        else if s.tool == CONNECT && s.source == NONE { "Connect     /     Select the first block" }
+        else if s.tool == CONNECT { "Select a target to add or remove a link" }
+        else if s.tool == ADD { let kind = block_name(s.kind); "Click to place   $kind" }
+        else if s.tool == PAN { "Drag to pan     /     V to select" }
+        else if s.selected != NONE { "Arrows to move     /     Enter to rename     /     C to connect" }
+        else { "Drag blocks to move     /     Scroll to zoom" }
+    centered(mut c, s, area(220.0, 70.0, 1060.0, 30.0), msg, 16.0, if s.tool == SELECT && !s.editing { MUTED } else { LILAC })
+    chrome(mut c, map_box())
+    let map = s.mini()
+    for edge in s.wires {
+        let a = map.screen(s.nodes[edge.a].pos)
+        let b = map.screen(s.nodes[edge.b].pos)
+        c.stroke(a, b, 1.0, MUTED, 0.8)
+    }
+    for n in s.nodes {
+        let p = map.screen(n.pos)
+        c.panel(area(p.x-102.0*map.zoom, p.y-26.0*map.zoom, 204.0*map.zoom, 52.0*map.zoom), 1.0, accent(n.kind))
+    }
+}
+
+pub fn Board.line(s: Board, i: u64) -> str {
+    if i == 0 { return "diagram[Release pipeline](down)" }
+    if i == 1 || i == s.nodes.len()+2 { return "" }
+    if i < s.nodes.len()+2 {
+        let ix = i-2
+        let n = s.nodes[ix]
+        let kind = match n.kind {
+            0 => "io", 1 => "process", 2 => "bot", 3 => "app",
+            4 => "if", 5 => "ok", 6 => "note", _ => "end"
+        }
+        let label = n.label
+        return "n$ix = $kind[$label]"
+    }
+    let edge = s.wires[i - s.nodes.len() - 3]
+    let a = edge.a
+    let b = edge.b
+    let branch = match edge.branch { 1 => ":yes", 2 => ":no", _ => "" }
+    "{n$a$branch} > {n$b}"
+}
+
+priv fn code_view(mut c: render.blood.Canvas, s: Board) {
+    c.label(s.font, pt(260.0, 85.0), "release-pipeline.braki", 23.0, TEXT)
+    c.label(s.font, pt(950.0, 88.0), "Read only     /     T to return to canvas", 17.0, MUTED)
+    for i in s.scroll..std.num.min(s.scroll+19, s.nodes.len()+s.wires.len()+3) {
+        let y = 137.0 + (i-s.scroll).to_f64()*29.0
+        let num = i + 1
+        c.label(s.font, pt(260.0, y), "$num", 17.0, 0x89879c)
+        let col = if i == 0 { LILAC } else if i >= s.nodes.len()+3 { 0x8bd9cc } else { TEXT }
+        c.label(s.font, pt(315.0, y), s.line(i), 21.0, col)
+    }
+}
+
+priv fn paint(mut c: render.blood.Canvas, s: Board) {
+    c.background(0x040407)
+    if s.code { code_view(mut c, s) }
+    else {
+        let step = 24.0*s.view.zoom
+        while step < 16.0 { step *= 2.0 }
+        let start = s.view.offset
+        let x = start.x - (start.x/step).floor()*step
+        while x < 1280.0 {
+            let y = start.y - (start.y/step).floor()*step
+            while y < 720.0 {
+                c.disc(pt(x, y), 0.95, 0x252331, 0.82)
+                y += step
+            }
+            x += step
+        }
+        for edge in s.wires { draw_wire(mut c, s, edge) }
+        for i in 0..s.nodes.len() { if i != s.selected { draw_card(mut c, s, i) } }
+        if s.selected < s.nodes.len() { draw_card(mut c, s, s.selected) }
+        controls(mut c, s)
+    }
+    sidebar(mut c, s)
+    header_bar(mut c, s)
+}

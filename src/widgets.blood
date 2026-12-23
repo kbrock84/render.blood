@@ -1,0 +1,110 @@
+namespace render.blood
+
+// Half-open bounds let adjacent controls share an edge without double hits.
+@derive(Copy)
+pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+pub fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect { Rect { x, y, w, h } }
+pub fn Rect.contains(r: Rect, p: V2) -> bool {
+    p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
+}
+
+pub fn Canvas.panel(mut c: Canvas, r: Rect, radius: f64, hex: u32, opacity: f64 = 1.0) {
+    if r.w <= 0.0 || r.h <= 0.0 || opacity <= 0.0 { return }
+    let a = xy(r.x, r.y).times(c.scale)
+    let b = xy(r.x + r.w, r.y + r.h).times(c.scale)
+    let rad = radius.max(0.0).min(r.w.min(r.h) * 0.5) * c.scale
+    let color = pigment(hex)
+    for y in bound_index(a.y, c.height)..bound_index(b.y + 1.0, c.height) {
+        let py = y.to_f64() + 0.5
+        let dy = (a.y - py).max(py - b.y) + rad
+        for x in bound_index(a.x, c.width)..bound_index(b.x + 1.0, c.width) {
+            let px = x.to_f64() + 0.5
+            let dx = (a.x - px).max(px - b.x) + rad
+            let d = if dx > 0.0 && dy > 0.0 { (dx * dx + dy * dy).sqrt() } else { dx.max(dy) }
+            c.pixel(x, y, color, opacity * unit_value(rad + 0.5 - d))
+        }
+    }
+}
+
+// Printable ASCII, one row-major 8-bit coverage mask per glyph, starting
+// with space. The application supplies the atlas and proportional advances.
+pub struct BitmapFont {
+    width: u64
+    height: u64
+    advances: Vec<u8>
+    coverage: Vec<u8>
+}
+
+priv fn glyph(code: u8) -> u64 {
+    if code >= 32 && code <= 126 { code.to_u64() - 32 } else { 31 }
+}
+
+pub fn BitmapFont.measure(font: BitmapFont, text: str, height: f64) -> f64 {
+    if font.height == 0 || font.advances.len() < 95 || height <= 0.0 { return 0.0 }
+    let width = 0u64
+    for i in 0..text.len() { width += font.advances[glyph(text.byte(i))].to_u64() }
+    width.to_f64() * height / font.height.to_f64()
+}
+
+pub fn Canvas.label(mut c: Canvas, font: BitmapFont, pos: V2, text: str, height: f64, hex: u32) {
+    let w = font.width
+    let h = font.height
+    if w == 0 || h == 0 || height <= 0.0 || font.advances.len() < 95 { return }
+    if font.coverage.len() / w / h < 95 { return }
+    let color = pigment(hex)
+    let scale = height * c.scale / h.to_f64()
+    let left = pos.x * c.scale
+    let top = pos.y * c.scale
+    for i in 0..text.len() {
+        if left >= c.width.to_f64() { break }
+        let g = glyph(text.byte(i))
+        let start = g * w * h
+        for y in bound_index(top, c.height)..bound_index(top + height * c.scale, c.height) {
+            let sy = ((y.to_f64() + 0.5 - top) / scale - 0.5).max(0.0).min((h - 1).to_f64())
+            let row = start + sy.to_u64() * w
+            let next = start + std.num.min(sy.to_u64() + 1, h - 1) * w
+            let fy = sy - sy.to_u64().to_f64()
+            for x in bound_index(left, c.width)..bound_index(left + w.to_f64() * scale, c.width) {
+                let sx = ((x.to_f64() + 0.5 - left) / scale - 0.5).max(0.0).min((w - 1).to_f64())
+                let u = sx.to_u64()
+                let v = std.num.min(u + 1, w - 1)
+                let fx = sx - u.to_f64()
+                let a = font.coverage[row + u].to_f64() * (1.0 - fx) + font.coverage[row + v].to_f64() * fx
+                let b = font.coverage[next + u].to_f64() * (1.0 - fx) + font.coverage[next + v].to_f64() * fx
+                c.pixel(x, y, color, (a * (1.0 - fy) + b * fy) / 255.0)
+            }
+        }
+        left += font.advances[g].to_f64() * scale
+    }
+}
+
+// The anchor remains fixed on screen during zoom.
+@derive(Copy)
+pub struct View2D { offset: V2, zoom: f64 = 1.0 }
+pub fn View2D.screen(v: View2D, p: V2) -> V2 { p.times(v.zoom).plus(v.offset) }
+pub fn View2D.world(v: View2D, p: V2) -> V2 { p.minus(v.offset).times(1.0 / v.zoom) }
+pub fn View2D.zoom_at(mut v: View2D, anchor: V2, zoom: f64) {
+    if zoom <= 0.0 { return }
+    let at = v.world(anchor)
+    v.zoom = zoom
+    v.offset = anchor.minus(at.times(zoom))
+}
+
+// Trim each elbow by the shorter adjacent span, then round with a quadratic.
+pub fn Canvas.elbow(mut c: Canvas, a: V2, b: V2, d: V2,
+    width: f64, col: u32, radius: f64 = 10.0) {
+    let ab = a.minus(b)
+    let db = d.minus(b)
+    let rad = (ab.norm().min(db.norm()) * 0.9).min(radius.max(0.0))
+    let start = b.plus(ab.limit(rad))
+    let end = b.plus(db.limit(rad))
+    c.stroke(a, start, width, col, 1.0)
+    let last = start
+    for i in 1..9u64 {
+        let t = i.to_f64() / 8.0
+        let next = start.times((1.0-t)*(1.0-t)).plus(b.times(2.0*t*(1.0-t))).plus(end.times(t*t))
+        c.stroke(last, next, width, col, 1.0)
+        last = next
+    }
+    c.stroke(end, d, width, col, 1.0)
+}

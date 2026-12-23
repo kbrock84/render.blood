@@ -1,0 +1,11 @@
+namespace braki
+
+// A..P are coverage levels. Lowercase letters encode runs of transparent pixels.
+priv fn unpack(mut mask: Vec<u8>, data: str) {
+    for i in 0..data.len() {
+        let b = data.byte(i)
+        if b >= 97 {
+            for k in 0..(b.to_u64() - 95) { mask.push(0) }
+        } else { mask.push((b - 65) * 17) }
+    }
+}

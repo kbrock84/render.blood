@@ -1,0 +1,131 @@
+namespace braki
+
+priv const NONE: u64 = 18446744073709551615u64
+priv const SELECT: u64 = 0
+priv const PAN: u64 = 1
+priv const CONNECT: u64 = 2
+priv const ADD: u64 = 3
+
+priv fn pt(x: f64, y: f64) -> render.blood.V2 { render.blood.xy(x, y) }
+priv fn area(x: f64, y: f64, w: f64, h: f64) -> render.blood.Rect { render.blood.rect(x, y, w, h) }
+priv fn center() -> render.blood.V2 { pt(750.0, 380.0) }
+
+pub struct Block { pos: render.blood.V2, kind: u64, label: str }
+@derive(Copy)
+pub struct Wire { a: u64, b: u64, branch: u64 = 0 }
+pub struct Board {
+    font: render.blood.BitmapFont
+    nodes: Vec<Block> = []
+    wires: Vec<Wire> = []
+    view: render.blood.View2D
+    selected: u64 = NONE
+    source: u64 = NONE
+    tool: u64 = SELECT
+    kind: u64 = 0
+    dragging: bool = false
+    last: render.blood.V2
+    editing: bool = false
+    replace_label: bool = false
+    draft: str = ""
+    code: bool = false
+    scroll: u64 = 0
+}
+
+priv fn block_name(k: u64) -> str {
+    match k {
+        0 => "Input", 1 => "Script", 2 => "AI agent", 3 => "Sub-diagram",
+        4 => "Decision", 5 => "Deploy", 6 => "Note", _ => "End"
+    }
+}
+
+priv fn accent(k: u64) -> u32 {
+    match k {
+        0 => 0xffaa62, 1 => 0x77acff, 2 => 0xb493ff, 3 => 0x40e1ca,
+        4 => 0xffd777, 5 => 0x64edb3, 6 => 0xff739e, _ => 0x9fd9ff
+    }
+}
+
+pub fn Board.insert(mut s: Board, pos: render.blood.V2, kind: u64, name: str) {
+    s.nodes.push(Block { pos, kind, label: name.clone() })
+}
+
+priv fn pipeline() -> Board {
+    let s = Board { font: atlas(), view: render.blood.View2D { offset: pt(0.0, 0.0) }, last: center() }
+    s.insert(pt(750.0, 161.0), 0, "Release version")
+    s.insert(pt(478.0, 308.0), 1, "Run tests")
+    s.insert(pt(750.0, 308.0), 2, "Review code")
+    s.insert(pt(1022.0, 308.0), 3, "Build package")
+    s.insert(pt(750.0, 455.0), 4, "Ready to ship?")
+    s.insert(pt(614.0, 602.0), 5, "Deploy preview")
+    s.insert(pt(886.0, 602.0), 6, "Request changes")
+    for i in 1..4u64 {
+        s.wires.push(Wire { a: 0, b: i })
+        s.wires.push(Wire { a: i, b: 4 })
+    }
+    s.wires.push(Wire { a: 4, b: 5, branch: 1 })
+    s.wires.push(Wire { a: 4, b: 6, branch: 2 })
+    s
+}
+
+pub fn Board.bounds(s: Board) -> render.blood.Rect {
+    if s.nodes.is_empty() { return area(650.0, 354.0, 200.0, 52.0) }
+    let lo = s.nodes[0].pos
+    let hi = lo
+    for n in s.nodes {
+        lo = pt(lo.x.min(n.pos.x), lo.y.min(n.pos.y))
+        hi = pt(hi.x.max(n.pos.x), hi.y.max(n.pos.y))
+    }
+    area(lo.x - 102.0, lo.y - 26.0, hi.x - lo.x + 204.0, hi.y - lo.y + 52.0)
+}
+
+pub fn Board.fit(mut s: Board) {
+    let r = s.bounds()
+    s.view.zoom = (922.0 / r.w).min(506.0 / r.h).min(1.0)
+    s.view.offset = center().minus(pt(r.x + r.w * 0.5, r.y + r.h * 0.5).times(s.view.zoom))
+}
+
+pub fn Board.card(s: Board, i: u64) -> render.blood.Rect {
+    let p = s.view.screen(s.nodes[i].pos)
+    let z = s.view.zoom
+    area(p.x - 102.0 * z, p.y - 26.0 * z, 204.0 * z, 52.0 * z)
+}
+
+pub fn Board.hit(s: Board, p: render.blood.V2) -> u64 {
+    if s.selected < s.nodes.len() && s.card(s.selected).contains(p) { return s.selected }
+    for i in 0..s.nodes.len() {
+        let j = s.nodes.len() - 1 - i
+        if s.card(j).contains(p) { return j }
+    }
+    NONE
+}
+
+// A second connection between the same ordered pair toggles it off.
+pub fn Board.link(mut s: Board, a: u64, b: u64) {
+    if a == b || a >= s.nodes.len() || b >= s.nodes.len() { return }
+    for i in 0..s.wires.len() {
+        if s.wires[i].a == a && s.wires[i].b == b {
+            s.wires.swap(i, s.wires.len() - 1)
+            s.wires.truncate(s.wires.len() - 1)
+            return
+        }
+    }
+    s.wires.push(Wire { a, b })
+}
+
+pub fn Board.delete_selected(mut s: Board) {
+    let ix = s.selected
+    if ix >= s.nodes.len() { return }
+    for j in ix..(s.nodes.len() - 1) { s.nodes.swap(j, j + 1) }
+    s.nodes.truncate(s.nodes.len() - 1)
+    let keep: Vec<Wire> = []
+    for w in s.wires {
+        if w.a == ix || w.b == ix { continue }
+        let edge = w
+        if edge.a > ix { edge.a -= 1 }
+        if edge.b > ix { edge.b -= 1 }
+        keep.push(edge)
+    }
+    s.wires = keep
+    s.selected = NONE
+    s.mode(SELECT)
+}

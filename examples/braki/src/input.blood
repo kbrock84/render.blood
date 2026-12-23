@@ -1,0 +1,186 @@
+namespace braki
+
+priv fn palette(i: u64) -> render.blood.Rect { area(12.0, 222.0 + i.to_f64() * 43.0, 196.0, 40.0) }
+priv fn tool_button(i: u64) -> render.blood.Rect { area(537.0 + i.to_f64() * 86.0, 659.0, 86.0, 42.0) }
+priv fn zoom_button(i: u64) -> render.blood.Rect { area(242.0 + i.to_f64() * 52.0, 659.0, 52.0, 42.0) }
+priv fn tab(i: u64) -> render.blood.Rect { area(563.0 + i.to_f64() * 95.0, 9.0, 95.0, 38.0) }
+priv fn fit_button() -> render.blood.Rect { area(1168.0, 9.0, 92.0, 38.0) }
+priv fn map_box() -> render.blood.Rect { area(1102.0, 602.0, 156.0, 99.0) }
+pub fn Board.mini(s: Board) -> render.blood.View2D {
+    let r = s.bounds()
+    let z = (132.0 / r.w).min(75.0 / r.h)
+    render.blood.View2D { zoom: z, offset: pt(1180.0, 651.5).minus(pt(r.x + r.w * 0.5, r.y + r.h * 0.5).times(z)) }
+}
+
+pub fn Board.mode(mut s: Board, tool: u64) {
+    s.tool = tool
+    s.dragging = false
+    s.editing = false
+    s.source = if tool == CONNECT { s.selected } else { NONE }
+}
+
+pub fn Board.rename(mut s: Board) {
+    if s.selected >= s.nodes.len() { return }
+    s.mode(SELECT)
+    s.editing = true
+    s.replace_label = true
+    s.draft = s.nodes[s.selected].label.clone()
+}
+
+pub fn Board.place(mut s: Board, at: render.blood.V2) {
+    s.insert(s.view.world(at), s.kind, block_name(s.kind))
+    s.selected = s.nodes.len() - 1
+    s.mode(SELECT)
+}
+
+pub fn Board.connect(mut s: Board, to: u64) {
+    if s.source == NONE { s.source = to }
+    else if s.source != to {
+        s.link(s.source, to)
+        s.mode(SELECT)
+    }
+    s.selected = to
+}
+
+pub fn Board.zoom(mut s: Board, p: render.blood.V2, factor: f64) {
+    s.view.zoom_at(p, (s.view.zoom * factor).min(2.5).max(0.1))
+}
+
+pub fn Board.toggle_code(mut s: Board) {
+    s.mode(SELECT)
+    s.code = !s.code
+    s.scroll = 0
+}
+
+pub fn Board.page(mut s: Board, down: bool) {
+    let lines = s.nodes.len() + s.wires.len() + 3
+    if down && s.scroll + 19 < lines { s.scroll += 1 }
+    if !down && s.scroll > 0 { s.scroll -= 1 }
+}
+
+pub fn Board.press(mut s: Board, p: render.blood.V2) {
+    if s.editing { s.editing = false }
+    if (s.code && tab(0).contains(p)) || (!s.code && tab(1).contains(p)) { s.toggle_code(); return }
+    if fit_button().contains(p) { s.code = false; s.fit(); return }
+    if p.y < 56.0 { return }
+    if p.x < 220.0 {
+        for i in 0..8u64 {
+            if palette(i).contains(p) {
+                s.code = false
+                s.kind = i
+                s.mode(ADD)
+                return
+            }
+        }
+        return
+    }
+    if s.code { return }
+    for i in 0..5u64 {
+        if !tool_button(i).contains(p) { continue }
+        if i < 3 { s.mode(i) }
+        if i == 3 { s.rename() }
+        if i == 4 { s.delete_selected() }
+        return
+    }
+    for i in 0..4u64 {
+        if !zoom_button(i).contains(p) { continue }
+        if i == 0 { s.zoom(center(), 0.8) }
+        if i == 1 { s.view.zoom_at(center(), 1.0) }
+        if i == 2 { s.zoom(center(), 1.25) }
+        if i == 3 { s.fit() }
+        return
+    }
+    if map_box().contains(p) {
+        s.view.offset = center().minus(s.mini().world(p).times(s.view.zoom))
+        return
+    }
+    if s.tool == ADD { s.place(p); return }
+    let hit = s.hit(p)
+    if s.tool == CONNECT {
+        if hit != NONE { s.connect(hit) } else { s.mode(SELECT) }
+        return
+    }
+    if s.tool != PAN { s.selected = hit }
+    s.dragging = true
+    s.last = p
+}
+
+pub fn Board.pointer(mut s: Board, p: render.blood.V2, kind: u8, button: u8) -> bool {
+    if kind == terminal.MOUSE_RELEASE || kind == terminal.MOUSE_LEAVE {
+        s.dragging = false
+        return false
+    }
+    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+        let down = kind == terminal.MOUSE_SCROLL_DOWN
+        if s.code { s.page(down) }
+        else if p.x >= 220.0 && p.y >= 56.0 { s.zoom(p, if down { 0.9 } else { 1.0 / 0.9 }) }
+        return true
+    }
+    if kind == terminal.MOUSE_PRESS && button == 0 { s.press(p); return true }
+    if kind == terminal.MOUSE_DRAG && s.dragging {
+        let delta = p.minus(s.last)
+        s.last = p
+        if s.tool == PAN || s.selected == NONE { s.view.offset = s.view.offset.plus(delta) }
+        else {
+            let at = s.nodes[s.selected].pos
+            s.nodes[s.selected].pos = at.plus(delta.times(1.0 / s.view.zoom))
+        }
+        return true
+    }
+    false
+}
+
+pub fn Board.key(mut s: Board, k: u32) -> bool {
+    if s.editing {
+        if k == 27 { s.editing = false }
+        else if k == 13 {
+            if s.draft.len() > 0 { s.nodes[s.selected].label = s.draft.clone() }
+            s.editing = false
+        } else if k == terminal.KEY_BACKSPACE && s.draft.len() > 0 {
+            if s.replace_label { s.draft.clear() }
+            else { s.draft = s.draft[0..s.draft.len() - 1].clone() }
+            s.replace_label = false
+        }
+        else if k >= 32 && k <= 126 && k != '[' && k != ']' && k != '|' && k != '"' && k != 92 && (s.replace_label || s.draft.len() < 24) {
+            if k == 32 && (s.replace_label || s.draft.len() == 0) { return false }
+            if s.replace_label { s.draft.clear(); s.replace_label = false }
+            let _ = s.draft.push_scalar(k)
+        }
+        return false
+    }
+    if k == 'q' { return true }
+    if k == 27 { s.mode(SELECT); s.selected = NONE; s.code = false; return false }
+    if k == 't' { s.toggle_code(); return false }
+    if s.code {
+        if k == terminal.KEY_UP || k == terminal.KEY_DOWN { s.page(k == terminal.KEY_DOWN) }
+        return false
+    }
+    if k == 'v' { s.mode(SELECT) }
+    if k == 'h' { s.mode(PAN) }
+    if k == 'c' { s.mode(CONNECT) }
+    if k == 'b' { s.mode(ADD) }
+    if k >= '1' && k <= '8' { s.kind = k.to_u64() - 49; s.mode(ADD) }
+    if k == 'f' { s.fit() }
+    if k == '+' || k == '=' { s.zoom(center(), 1.25) }
+    if k == '-' { s.zoom(center(), 0.8) }
+    if k == terminal.KEY_DELETE || k == terminal.KEY_BACKSPACE || k == 'x' { s.delete_selected() }
+    if k == terminal.KEY_TAB && !s.nodes.is_empty() {
+        s.selected = if s.selected == NONE { 0 } else { (s.selected + 1) % s.nodes.len() }
+        s.dragging = false
+    }
+    if k == 13 {
+        if s.tool == ADD { s.place(center()) }
+        else if s.tool == CONNECT { s.connect(s.selected) }
+        else { s.rename() }
+    }
+    let d = pt(0.0, 0.0)
+    if k == terminal.KEY_LEFT { d.x = -12.0 }
+    if k == terminal.KEY_RIGHT { d.x = 12.0 }
+    if k == terminal.KEY_UP { d.y = -12.0 }
+    if k == terminal.KEY_DOWN { d.y = 12.0 }
+    if d.dot(d) > 0.0 {
+        if s.selected == NONE || s.tool == PAN { s.view.offset = s.view.offset.plus(d) }
+        else { s.nodes[s.selected].pos = s.nodes[s.selected].pos.plus(d.times(1.0 / s.view.zoom)) }
+    }
+    false
+}

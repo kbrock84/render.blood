@@ -1,0 +1,143 @@
+namespace braki
+
+priv const TEXT: u32 = 0xf0eef9
+priv const MUTED: u32 = 0xaaa8bd
+priv const LILAC: u32 = 0xb69aff
+priv const BORDER: u32 = 0x252531
+
+priv fn inset(r: render.blood.Rect, d: f64) -> render.blood.Rect {
+    area(r.x + d, r.y + d, r.w - 2.0 * d, r.h - 2.0 * d)
+}
+
+priv fn centered(mut c: render.blood.Canvas, s: Board, r: render.blood.Rect, t: str, h: f64, color: u32) {
+    let x = r.x + (r.w - s.font.measure(t, h)) * 0.5
+    c.label(s.font, pt(x, r.y + (r.h - h) * 0.5), t, h, color)
+}
+
+priv fn icon(mut c: render.blood.Canvas, p: render.blood.V2, z: f64, k: u64) {
+    let col = accent(k)
+    let a = 7.0 * z
+    let w = 1.55 * z
+    let x = p.x
+    let y = p.y
+    let l = pt(x - a, y)
+    let r = pt(x + a, y)
+    let t = pt(x, y - a)
+    let b = pt(x, y + a)
+    let tl = pt(x - a, y - a)
+    let tr = pt(x + a, y - a)
+    let bl = pt(x - a, y + a)
+    let br = pt(x + a, y + a)
+    if k == 0 || k == 1 || k == 6 {
+        c.stroke(tl, tr, w, col, 1.0)
+        c.stroke(tr, br, w, col, 1.0)
+        c.stroke(bl, tl, w, col, 1.0)
+        c.stroke(bl, br, w, col, 1.0)
+        if k == 1 {
+            c.stroke(pt(x - 4.0*z, y - 3.0*z), p, w, col, 1.0)
+            c.stroke(pt(x - 4.0*z, y + 3.0*z), p, w, col, 1.0)
+            c.stroke(pt(x + z, y + 3.0*z), pt(x + 4.0*z, y + 3.0*z), w, col, 1.0)
+        } else {
+            c.stroke(pt(x - 4.0*z, y - 2.0*z), pt(x + 4.0*z, y - 2.0*z), w, col, 1.0)
+            c.stroke(pt(x - 4.0*z, y + 2.0*z), pt(x + z, y + 2.0*z), w, col, 1.0)
+            if k == 6 { c.stroke(bl, pt(x - 3.0*z, y + 10.0*z), w, col, 1.0) }
+        }
+    } else if k == 2 {
+        c.panel(area(l.x, y - 5.0*z, 2.0*a, 11.0*z), 3.0*z, col)
+        c.panel(area(l.x + w, y - 3.5*z, 11.0*z, 8.0*z), 2.0*z, 0x211934)
+        c.disc(pt(x - 2.5*z, y), z, col, 1.0)
+        c.disc(pt(x + 2.5*z, y), z, col, 1.0)
+        c.stroke(t, pt(x, y - 5.0*z), w, col, 1.0)
+        c.disc(pt(x, y - 8.0*z), w, col, 1.0)
+    } else if k == 3 || k == 4 {
+        let dy = if k == 3 { 2.5*z } else { 0.0 }
+        c.stroke(l, t, w, col, 1.0)
+        c.stroke(t, r, w, col, 1.0)
+        c.stroke(l, pt(x, b.y - dy), w, col, 1.0)
+        c.stroke(r, pt(x, b.y - dy), w, col, 1.0)
+        if k == 3 {
+            c.stroke(pt(l.x, y + 4.0*z), pt(x, b.y + z), w, col, 1.0)
+            c.stroke(pt(r.x, y + 4.0*z), pt(x, b.y + z), w, col, 1.0)
+        } else { c.disc(p, w, col, 1.0) }
+    } else if k == 5 {
+        c.stroke(bl, tr, w, col, 1.0)
+        c.stroke(t, tr, w, col, 1.0)
+        c.stroke(r, tr, w, col, 1.0)
+        c.stroke(b, br, w, col, 1.0)
+    } else {
+        c.ring(p, a, w, col, 1.0)
+        c.stroke(pt(x - 3.0*z, y), pt(x - z, y + 2.0*z), w, col, 1.0)
+        c.stroke(pt(x - z, y + 2.0*z), pt(x + 3.0*z, y - 2.0*z), w, col, 1.0)
+    }
+}
+
+priv fn draw_card(mut c: render.blood.Canvas, s: Board, i: u64) {
+    let r = s.card(i)
+    let z = s.view.zoom
+    let n = s.nodes[i]
+    let col = accent(n.kind)
+    let active = i == s.selected || i == s.source
+    for j in 1..8u64 {
+        c.panel(inset(r, -j.to_f64()*1.9), 3.0 + j.to_f64(), col, if active { 0.055 } else { 0.015 })
+    }
+    c.panel(r, 3.0, col, 0.95)
+    let base = inset(r, if active { 2.5 } else { 1.3 })
+    c.panel(base, 2.0, 0x11111b)
+    c.panel(base, 2.0, col, if active { 0.24 } else { 0.07 })
+    for j in 0..8u64 {
+        let d = j.to_f64()
+        c.panel(area(base.x, base.y+d, base.w, 1.0), 0.0, 0xffffff, (8.0 - d) * 0.012)
+    }
+    let mid = r.y + r.h*0.5
+    icon(mut c, pt(r.x + 23.0*z, mid), z*1.12, n.kind)
+    let name = if s.editing && i == s.selected { s.draft.clone() } else { n.label.clone() }
+    let h = 19.0f64.min(19.0 * 146.0 / s.font.measure(name, 19.0).max(1.0)) * z
+    let x = r.x + 44.0*z
+    if s.editing && i == s.selected && s.replace_label {
+        c.panel(area(x-2.0, mid-h*0.6, s.font.measure(name, h)+5.0, h*1.2), 1.0, 0x695796)
+    }
+    c.label(s.font, pt(x, mid - h*0.5), name, h, TEXT)
+    if s.editing && i == s.selected {
+        c.panel(area(x + s.font.measure(name, h) + 2.0, mid - 10.0*z, 1.6, 20.0*z), 0.0, LILAC)
+    }
+    if active {
+        c.disc(pt(r.x, mid), 4.0, col, 1.0)
+        c.disc(pt(r.x+r.w, mid), 4.0, col, 1.0)
+    }
+}
+
+priv fn draw_wire(mut c: render.blood.Canvas, s: Board, edge: Wire) {
+    let a = s.view.screen(s.nodes[edge.a].pos)
+    let b = s.view.screen(s.nodes[edge.b].pos)
+    let col = accent(s.nodes[edge.a].kind)
+    let z = s.view.zoom
+    let dx = if b.x < a.x { -1.0 } else { 1.0 }
+    let dy = if b.y < a.y { -1.0 } else { 1.0 }
+    let side = (b.y - a.y).abs() < 66.0*z
+    let offset = if (a.x - b.x).abs() > 100.0*z { 42.0*z } else { 0.0 }
+    let start = if side { pt(a.x + 102.0*z*dx, a.y) } else { pt(a.x + offset*dx, a.y + 26.0*z*dy) }
+    let inlet = if edge.branch == 0 { offset } else { 0.0 }
+    let tip = if side { pt(b.x - 102.0*z*dx, b.y) } else { pt(b.x - inlet*dx, b.y - 26.0*z*dy) }
+    let dir = if side { pt(dx, 0.0) } else { pt(0.0, dy) }
+    let end = tip.minus(dir.times(7.0*z))
+    let mid = start.plus(end).times(0.5)
+    let p = if side { pt(mid.x, start.y) } else { pt(start.x, mid.y) }
+    let q = if side { pt(mid.x, end.y) } else { pt(end.x, mid.y) }
+    let width = (1.85*z).max(1.0)
+    c.elbow(start, p, mid, width, col)
+    c.elbow(mid, q, end, width, col)
+    let normal = pt(-dir.y, dir.x)
+    for i in 0..10u64 {
+        let d = i.to_f64()*z
+        let base = tip.minus(dir.times(d))
+        c.stroke(base.minus(normal.times(d*0.51)), base.plus(normal.times(d*0.51)), 1.25*z, col, 1.0)
+    }
+    if edge.branch != 0 {
+        let yes = edge.branch == 1
+        let tag = area(mid.x-23.0*z, mid.y-13.0*z, 46.0*z, 26.0*z)
+        let tint = if yes { 0x60efd0 } else { 0xff89ae }
+        c.panel(tag, 3.0, tint)
+        c.panel(inset(tag, 1.0), 2.0, if yes { 0x092b24 } else { 0x341425 })
+        centered(mut c, s, tag, if yes { "Yes" } else { "No" }, 16.0*z, tint)
+    }
+}
