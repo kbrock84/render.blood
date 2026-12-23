@@ -93,8 +93,12 @@ priv fn draw_card(mut c: render.blood.Canvas, s: Board, i: u64) {
     let hovered = s.hot == i
     c.glass(r,card_style(s,i))
     let mid = r.y + r.h*0.5
-    icon(mut c, pt(r.x + 23.0*z, mid), z*0.97, n.kind)
     let name = if s.editing && i == s.selected { s.draft.clone() } else { n.label.clone() }
+    if c.cells.cols > 0 {
+        card_cells(mut c,s,r,name,col,active)
+        return
+    }
+    icon(mut c, pt(r.x + 23.0*z, mid), z*0.97, n.kind)
     let h = 16.8f64.min(16.8 * (r.w/z-54.0) / s.font.measure(name, 16.8).max(1.0)) * z
     let x = r.x + 39.0*z
     if s.editing && i == s.selected && s.replace_label {

@@ -45,6 +45,11 @@ priv fn glyph_row(mut cuts: Vec<f64>, glyph: Glyph, y: f64, left: f64, scale: f6
 }
 
 pub fn Canvas.label(mut c: Canvas, font: OutlineFont, pos: V2, text: str, height: f64, hex: u32) {
+    if c.cells.cols > 0 {
+        let box = rect(0.0,0.0,c.width.to_f64()/c.scale,c.height.to_f64()/c.scale)
+        cell_line(mut c,xy(pos.x,pos.y+height*0.5),box,text,hex,.Left)
+        return
+    }
     draw_text(mut c, font, pos, text, height, hex, rect(0.0,0.0,c.width.to_f64()/c.scale,c.height.to_f64()/c.scale))
 }
 
@@ -139,7 +144,11 @@ pub fn Canvas.text_box(mut c: Canvas, font: OutlineFont, box: Rect, text: str, s
         let line = text[start..end]
         let gap = box.w-font.measure(line,style.height)
         let x = match style.align { .Left => box.x, .Center => box.x+gap*0.5, .Right => box.x+gap }
-        draw_text(mut c, font, xy(x,y), line, style.height, style.color, box)
+        if c.cells.cols > 0 {
+            cell_line(mut c,xy(x,y+style.height*0.5),box,line,style.color,style.align)
+        } else {
+            draw_text(mut c, font, xy(x,y), line, style.height, style.color, box)
+        }
         if !style.wrap { break }
         y += style.height
         start = end
