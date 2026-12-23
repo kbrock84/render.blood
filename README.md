@@ -57,10 +57,10 @@ ffi: .Some { value: Ffi {} }
 grants: [Grant { via: ["render.blood", "terminal"], caps: [.Env], allow_ffi: true }]
 ```
 
-Then run
+Install the [`0.1.0-alpha` prerelease](https://github.com/kbrock84/render.blood/releases/tag/0.1.0-alpha) from your application directory.
 
 ```sh
-blood pkg add https://github.com/kbrock84/render.blood.git --name=render.blood --branch=main --caps=Env --caps=Tty --caps=Stdio --allow-ffi
+blood pkg add github:kbrock84/render.blood@0.1.0-alpha --caps=Env --caps=Tty --caps=Stdio --allow-ffi
 ```
 
 Use the `render.blood` namespace. The interactive host needs `std.sys.Tty`, `std.os.Libc`, `std.sys.Stdio` and `std.sys.Env`. Use a terminal that passes Kitty graphics commands directly to the renderer. The runtime sends images without probing for support.
