@@ -1,0 +1,18 @@
+Package {
+    name: "liquid"
+    entry: "liquid.main"
+    toolchain: "0.0.19"
+    ffi: .Some { value: Ffi {} }
+    deps: [
+        Dep {
+            name: "render.blood"
+            source: .Git {
+                url: "https://github.com/kbrock84/render.blood.git"
+                rev: "9732259bf24b5261ab75642304fb2be687ef9b72"
+            }
+            caps: [.Env, .Stdio, .Tty]
+            allow_ffi: true
+        }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+    ]
+}

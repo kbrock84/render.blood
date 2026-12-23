@@ -1,0 +1,101 @@
+namespace liquid
+
+@derive(Copy)
+pub struct Particle {
+    pos: render.blood.V2
+    vel: render.blood.V2
+    radius: f64
+    grab: f64 = 0.0
+    offset: render.blood.V2 = render.blood.V2 { x: 0.0, y: 0.0 }
+}
+
+pub struct Fluid {
+    particles: Vec<Particle>
+    bounds: render.blood.V2
+    gravity: bool = false
+    clock: f64 = 0.0
+    held: bool = false
+    target: render.blood.V2 = render.blood.V2 { x: 0.0, y: 0.0 }
+}
+
+pub fn Fluid.pull(mut world: Fluid, pos: render.blood.V2, radius: f64) {
+    world.target = pos
+    world.held = true
+    for p in mut world.particles {
+        let delta = p.pos.minus(pos)
+        p.offset = delta
+        p.grab = render.blood.unit_value(1.45 - delta.norm() / radius.max(1.0))
+    }
+}
+
+pub fn Fluid.burst(mut world: Fluid, pos: render.blood.V2, strength: f64) {
+    world.held = false
+    for p in mut world.particles {
+        let delta = p.pos.minus(pos)
+        let len = delta.norm().max(1.0)
+        let k = strength / (len * (1.0 + len * len / 17500.0))
+        p.vel = p.vel.plus(delta.times(k))
+    }
+}
+
+// Equal and opposite impulses. Overlap pressure pushes neighbors apart,
+// a short band of cohesion draws them back, and viscosity damps shear.
+priv fn interact(mut world: Fluid, dt: f64) {
+    for i in 0..world.particles.len() {
+        let a = world.particles[i]
+        let dv = render.blood.xy(0.0, 0.0)
+        for j in (i + 1)..world.particles.len() {
+            let b = world.particles[j]
+            let d = b.pos.minus(a.pos)
+            let rest = a.radius + b.radius
+            let r2 = d.dot(d)
+            if r2 > 4.0 * rest * rest { continue }
+            let r = r2.sqrt().max(0.0001)
+            let normal = if r2 < 0.00000001 { render.blood.xy(1.0, 0.0) } else { d.times(1.0 / r) }
+            let range = r / rest
+            let w = 1.0 - 0.5 * range
+            let force = if range < 1.0 { (r - rest) * 565.0 } else { 420.0 * (range - 1.0) * w }
+            let relative = b.vel.minus(a.vel)
+            let viscosity = relative.times(1.35 * w)
+            let push = normal.times(force + 6.0 * w * normal.dot(relative)).plus(viscosity).times(dt)
+            dv = dv.plus(push)
+            world.particles[j].vel = b.vel.minus(push)
+        }
+        world.particles[i].vel = a.vel.plus(dv)
+    }
+}
+
+pub fn Fluid.advance(mut world: Fluid, dt: f64) {
+    world.clock += dt
+    let t = world.clock
+    let center = world.bounds.times(0.5).plus(render.blood.xy(27.0 * (t * 0.86).sin(), 19.0 * (t * 1.13).cos()))
+    interact(mut world, dt)
+    for i in 0..world.particles.len() {
+        let p = world.particles[i]
+        let d = center.minus(p.pos)
+        let v = p.vel
+        let phase = i.to_f64() * 2.4
+        let wave = render.blood.xy((p.pos.y * 0.027 + 1.54 * t).sin(), (p.pos.x * 0.026 - 1.75 * t).cos())
+        let accel = if world.gravity { render.blood.xy(0.0, 685.0) } else {
+            // A moving potential well keeps the cloud in frame. Smaller beads
+            // feel more of the ambient current than the dense center does.
+            let small = render.blood.unit_value((7.7 - p.radius) / 3.0)
+            let drift = render.blood.xy((phase + 0.78 * t).cos() * 254.0, (phase + 1.56 * t).sin() * 124.0)
+            d.plus(drift.times(small)).times(1.14).plus(wave.times(65.0))
+                .plus(render.blood.xy(d.y, -d.x).times(0.38))
+        }
+        if world.held && p.grab > 0.0 {
+            let error = world.target.plus(p.offset.times(0.79)).minus(p.pos)
+            accel = accel.plus(error.times(235.0).minus(v.times(23.0)).times(p.grab))
+        }
+        v = v.plus(accel.times(dt)).times(1.0 - dt * 0.76).limit(1150.0)
+        let q = p.pos.plus(v.times(dt))
+        let r = p.radius * 1.58 + 2.0
+        if q.x < r { q.x = r; v.x = v.x.abs() * 0.62 }
+        if q.x > world.bounds.x - r { q.x = world.bounds.x - r; v.x = -v.x.abs() * 0.62 }
+        if q.y < r { q.y = r; v.y = v.y.abs() * 0.61 }
+        if q.y > world.bounds.y - r { q.y = world.bounds.y - r; v.y = -v.y.abs() * 0.53 }
+        world.particles[i].pos = q
+        world.particles[i].vel = v
+    }
+}

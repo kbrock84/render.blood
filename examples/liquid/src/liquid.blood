@@ -1,0 +1,263 @@
+namespace liquid
+
+pub struct Liquid {
+    fluid: Fluid
+    field: render.blood.Field
+    cursor: render.blood.V2
+    show_cursor: bool = false
+    mesh: bool = false
+    spray: Vec<Bead> = []
+    elapsed: f64 = 0.0
+    slash: f64 = 0.0
+    cut: render.blood.V2 = render.blood.V2 { x: 0.0, y: 0.0 }
+}
+
+@derive(Copy)
+pub struct Bead { pos: render.blood.V2, vel: render.blood.V2, radius: f64, lifetime: f64 }
+
+// Secondary spray is visual only. Reuse the same bounded pool on every
+// impact, carrying velocity from the particles that were actually struck.
+priv fn scatter(mut s: Liquid, origin: render.blood.V2, blade_cut: bool) {
+    s.spray.clear()
+    s.elapsed = 0.0
+    for i in 0..s.fluid.particles.len() {
+        let p = s.fluid.particles[i]
+        let d = p.pos.minus(origin)
+        if blade_cut && d.dot(render.blood.xy(0.28, 0.96)).abs() > 40.0 { continue }
+        if !blade_cut && (d.dot(d) > 30000.0 || i % 2 != 0) { continue }
+        let seed = i.to_f64() * 2.39996323
+        let dir = render.blood.xy(seed.cos(), seed.sin())
+        let eject = if blade_cut { render.blood.xy(0.96, -0.28).times(136.0 + 111.0 * (seed * 3.1).sin()) }
+            else { d.times(195.0 / d.norm().max(1.0)) }
+        let inherited = if blade_cut { 0.51 + 0.42 * (seed * 1.78).sin() } else { 0.93 }
+        let speed = p.vel.times(inherited).plus(eject).plus(dir.times(145.0))
+        s.spray.push(Bead {
+            pos: p.pos.plus(dir.times(p.radius)), vel: speed,
+            radius: 2.13 + 1.36 * (seed * 1.37).cos(), lifetime: 1.5 + 0.62 * (seed * 2.05).sin()
+        })
+    }
+}
+
+priv fn drift_spray(mut s: Liquid, dt: f64) {
+    if s.spray.is_empty() { return }
+    s.elapsed += dt
+    if s.elapsed > 2.12 { s.spray.clear(); return }
+    let gravity = if s.fluid.gravity { 685.0 } else { 0.0 }
+    for b in mut s.spray {
+        b.vel = b.vel.plus(render.blood.xy(0.0, gravity * dt)).times(1.0 - 2.45 * dt)
+        b.pos = b.pos.plus(b.vel.times(dt))
+        if b.pos.y > s.fluid.bounds.y - b.radius {
+            b.pos.y = s.fluid.bounds.y - b.radius
+            b.vel.y = -b.vel.y.abs() * 0.37
+        }
+    }
+}
+
+priv fn seed_group(mut fluid: Fluid, center: render.blood.V2, count: u64, radius: f64, drift: render.blood.V2) {
+    for i in 0..count {
+        let spin = i.to_f64() * 2.39996323
+        let r = radius * (1.0 + 0.15 * (spin * 3.41).sin())
+        let offset = render.blood.xy(spin.cos() * 1.13, spin.sin() * 0.89).times(i.to_f64().sqrt() * radius * 1.07)
+        fluid.particles.push(Particle { pos: center.plus(offset), vel: drift.plus(render.blood.xy(-offset.y, offset.x).times(0.76)), radius: r })
+    }
+}
+
+priv fn suspension() -> Fluid {
+    let fluid = Fluid { particles: [], bounds: render.blood.xy(768.0, 384.0) }
+    seed_group(mut fluid, render.blood.xy(376.0, 183.0), 56, 10.4, render.blood.xy(8.0, -23.0))
+    seed_group(mut fluid, render.blood.xy(492.0, 145.0), 10, 8.8, render.blood.xy(-39.0, 74.0))
+    seed_group(mut fluid, render.blood.xy(256.0, 241.0), 8, 8.3, render.blood.xy(-25.0, -74.0))
+    seed_group(mut fluid, render.blood.xy(521.0, 254.0), 4, 8.0, render.blood.xy(23.0, -50.0))
+    for i in 0..22u64 {
+        let angle = i.to_f64() * 2.39996323
+        let r = 0.72 + 0.28 * (2.7 * angle).sin()
+        let off = render.blood.xy(angle.cos() * 285.0, angle.sin() * 161.0).times(r)
+        fluid.particles.push(Particle {
+            pos: render.blood.xy(384.0, 192.0).plus(off)
+            vel: render.blood.xy(-off.y * 0.53, off.x * 0.4)
+            radius: 3.65 + 1.85 * (angle * 3.3).cos()
+        })
+    }
+    fluid
+}
+
+pub fn Liquid.create(c: render.blood.Canvas) -> Liquid {
+    Liquid { fluid: suspension(), field: render.blood.Field.create(c), cursor: render.blood.xy(384.0, 192.0) }
+}
+
+priv fn impulse(mut s: Liquid, pos: render.blood.V2) {
+    s.fluid.burst(pos, 960.0)
+    scatter(mut s, pos, false)
+}
+
+// Apply opposite impulses on either side of the blade. The glowing line
+// disappears in a fraction of a second, but the momentum stays in the fluid.
+priv fn slice_fluid(mut s: Liquid) {
+    let normal = render.blood.xy(0.28, 0.96)
+    s.slash = 1.0
+    s.cut = s.cursor
+    s.fluid.held = false
+    for p in mut s.fluid.particles {
+        let offset = p.pos.minus(s.cut).dot(normal)
+        let k = render.blood.unit_value(1.0 - offset.abs() / 124.0)
+        let direction = if offset >= 0.0 { 1.0 } else { -1.0 }
+        p.vel = p.vel.plus(normal.times(direction * k * 472.0))
+    }
+    scatter(mut s, s.cut, true)
+}
+
+// A fast glint followed by a fading, tapered trail. Evaluate each pixel
+// just once, so there are no seams between segments of the streak.
+priv fn blade(s: Liquid, mut c: render.blood.Canvas) {
+    let progress = 1.0 - s.slash
+    let front = 805.0 * (render.blood.unit_value(progress * 1.6) * 2.0 - 1.0)
+    let tip = s.cut.plus(render.blood.xy(0.96, -0.28).times(front))
+    let hot = render.blood.pigment(0xfff6d8)
+    let warm = render.blood.pigment(0xff4321)
+    let trail = render.blood.pigment(0xb50812)
+    let inv = 1.0 / c.scale
+    for x in 0..c.width {
+        let px = (x.to_f64() + 0.5) * inv
+        let line = s.cut.y - (px - s.cut.x) * (0.28 / 0.96)
+        let dx = px - tip.x
+        let span = if dx.abs() < 65.0 { 65.0 } else { 10.0 }
+        for y in render.blood.bound_index((line - span) * c.scale, c.height)..render.blood.bound_index((line + span) * c.scale, c.height) {
+            let py = (y.to_f64() + 0.5) * inv
+            let dist = (py - line).abs()
+            let dy = py - tip.y
+            let range = dx * dx + dy * dy
+            let age = render.blood.unit_value(-dx * 0.009)
+            let strength = s.slash * (1.0 - 0.34 * age)
+            if dx <= 0.0 {
+                let edge = dist * (0.46 + age * 0.51)
+                c.pixel(x, y, trail, strength * 0.91 * render.blood.unit_value(1.0 - dist * dist * 0.01) / (1.0 + edge * edge))
+                c.pixel(x, y, hot, strength * render.blood.unit_value(1.1 - edge * 1.16))
+            }
+            if range < 3600.0 {
+                let fade = s.slash * (1.0 - range / 3600.0)
+                c.pixel(x, y, warm, fade * 0.81 / (1.0 + range * 0.013))
+                let ray = 1.0 / (1.0 + dx * dx * 0.0018 + dy * dy * 1.24)
+                c.pixel(x, y, hot, fade * (ray + 1.35 / (1.0 + range * 0.08)))
+            }
+        }
+    }
+}
+
+priv fn links(s: Liquid, mut c: render.blood.Canvas) {
+    for i in 0..s.fluid.particles.len() {
+        let a = s.fluid.particles[i]
+        for j in (i + 1)..s.fluid.particles.len() {
+            let b = s.fluid.particles[j]
+            let d = a.pos.minus(b.pos).norm()
+            let fade = 1.0 - d / ((a.radius + b.radius) * 2.0)
+            if fade > 0.0 { c.stroke(a.pos, b.pos, 1.1, 0xff3358, fade) }
+        }
+    }
+    for p in s.fluid.particles {
+        c.ring(p.pos, p.radius * 0.86, 0.95, 0xff6b84, 0.82)
+        c.disc(p.pos, 1.85, 0xffd1c7, 1.0)
+        c.stroke(p.pos, p.pos.plus(p.vel.times(0.05)), 1.0, 0x7be1da, 0.84)
+    }
+}
+
+impl render.blood.GraphicScene for Liquid {
+    fn advance_scene(mut scene: Self, dt: f64) {
+        scene.fluid.advance(dt)
+        drift_spray(mut scene, dt)
+        scene.slash = (scene.slash - dt * 2.9).max(0.0)
+    }
+
+    fn draw_scene(mut scene: Self, mut target: render.blood.Canvas) {
+        target.background(0x090b11)
+        if scene.mesh {
+            links(scene, mut target)
+        } else {
+            scene.field.clear()
+            for p in scene.fluid.particles {
+                scene.field.add(p.pos, p.radius * 3.35, 1.0, p.vel)
+            }
+            for bead in scene.spray {
+                let amount = render.blood.unit_value((bead.lifetime - scene.elapsed) * 2.3)
+                let support = bead.radius * 2.22 * amount
+                if support * target.scale <= 0.9 { continue }
+                // A bead that falls into the body should merge without
+                // printing a tiny sphere on the face of the larger drop.
+                let x = render.blood.bound_index(bead.pos.x * target.scale, target.width - 1)
+                let y = render.blood.bound_index(bead.pos.y * target.scale, target.height - 1)
+                let opacity = render.blood.unit_value(1.0 - 1.5 * scene.field.values[y * target.width + x])
+                if opacity > 0.0 { scene.field.add(bead.pos, support, opacity, bead.vel) }
+            }
+            let material = render.blood.SurfaceLight {
+                dark: render.blood.pigment(0x190104), light: render.blood.pigment(0xed0611),
+                rim: render.blood.pigment(0xff1610), gloss: 1.05, relief: 7.8
+            }
+            scene.field.shade(mut target, 0.38, material)
+        }
+        if scene.slash > 0.0 { blade(scene, mut target) }
+        if scene.show_cursor {
+            let radius = if scene.fluid.held { 17.0 } else { 8.0 }
+            target.ring(scene.cursor, radius, 1.25, 0xffe8de, 0.9)
+            target.disc(scene.cursor, 1.65, 0xffffff, 0.96)
+        }
+    }
+
+    fn pointer_scene(mut scene: Self, pos: render.blood.V2, kind: u8, button: u8) {
+        scene.cursor = pos
+        scene.show_cursor = kind != terminal.MOUSE_LEAVE
+        if kind == terminal.MOUSE_PRESS && button == 0 {
+            scene.fluid.pull(pos, 64.0)
+        } else if kind == terminal.MOUSE_PRESS && button == 2 {
+            impulse(mut scene, pos)
+        } else if kind == terminal.MOUSE_RELEASE || kind == terminal.MOUSE_LEAVE {
+            scene.fluid.held = false
+        }
+        scene.fluid.target = pos
+    }
+
+    fn key_scene(mut scene: Self, key: u32) {
+        if key == 'r' {
+            scene.fluid = suspension()
+            scene.cursor = render.blood.xy(384.0, 192.0)
+            scene.show_cursor = false
+            scene.spray.clear()
+            scene.elapsed = 0.0
+            scene.slash = 0.0
+        }
+        if key == 'g' { scene.fluid.gravity = !scene.fluid.gravity }
+        if key == ' ' { impulse(mut scene, scene.cursor) }
+        if key == 'x' { slice_fluid(mut scene) }
+        if key == 'm' { scene.mesh = !scene.mesh }
+        if key == 'f' {
+            if scene.fluid.held { scene.fluid.held = false }
+            else { scene.fluid.pull(scene.cursor, 64.0) }
+            scene.show_cursor = true
+        }
+        let step = render.blood.xy(0.0, 0.0)
+        if key == terminal.KEY_LEFT || key == 'a' { step.x = -24.0 }
+        if key == terminal.KEY_RIGHT || key == 'd' { step.x = 24.0 }
+        if key == terminal.KEY_UP || key == 'w' { step.y = -24.0 }
+        if key == terminal.KEY_DOWN || key == 's' { step.y = 24.0 }
+        if step.dot(step) > 0.0 {
+            scene.cursor.x = (scene.cursor.x + step.x).max(0.0).min(768.0)
+            scene.cursor.y = (scene.cursor.y + step.y).max(0.0).min(384.0)
+            scene.fluid.target = scene.cursor
+            scene.show_cursor = true
+        }
+    }
+
+    fn title_scene(scene: Self) -> str {
+        let view = if scene.mesh { "PARTICLES" } else { "LIQUID" }
+        let mode = if scene.fluid.gravity { "gravity" } else { "float" }
+        "$view   /   $mode"
+    }
+
+    fn controls_scene(scene: Self, compact: bool) -> str {
+        if compact { "Drag  x cut  Space burst  g gravity" }
+        else { "Drag to pull    x slice    Space burst    g gravity    m mesh    p pause    r reset" }
+    }
+
+    fn details_scene(scene: Self, compact: bool) -> str {
+        if compact { "m mesh   p pause   r reset   q quit" }
+        else { "Arrows move    f grab / release    Right click burst    q quit" }
+    }
+}

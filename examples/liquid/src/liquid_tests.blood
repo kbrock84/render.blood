@@ -1,0 +1,26 @@
+namespace liquid
+
+test "a cut releases the grab and sends spray through the simulation" {
+    let screen = render.blood.Canvas.create(192, 96, 768.0)
+    let scene = Liquid.create(screen)
+    scene.pointer_scene(render.blood.xy(384.0, 192.0), terminal.MOUSE_PRESS, 0)
+    assert scene.fluid.held
+    scene.key_scene('x')
+    assert !scene.fluid.held && !scene.spray.is_empty() && scene.slash == 1.0
+    let start = scene.spray[0].pos
+    let lag = 0u64
+    render.blood.simulate(mut scene, mut lag, render.blood.STEP_NS)
+    let travel = scene.spray[0].pos.minus(start)
+    assert travel.dot(travel) > 0.0 && scene.slash < 1.0
+}
+
+test "reset clears a burst and restores floating controls" {
+    let screen = render.blood.Canvas.create(192, 96, 768.0)
+    let scene = Liquid.create(screen)
+    scene.key_scene('g')
+    scene.key_scene(terminal.KEY_LEFT)
+    scene.key_scene(' ')
+    assert scene.fluid.gravity && scene.cursor.x < 384.0 && !scene.spray.is_empty()
+    scene.key_scene('r')
+    assert !scene.fluid.gravity && scene.cursor.x == 384.0 && scene.spray.is_empty()
+}

@@ -2,7 +2,7 @@
 
 A real-time CPU renderer for interactive terminal applications written in Blood. Draw to an RGB canvas, shade a scalar field, or rasterize 3D triangles. The runtime handles keyboard and mouse events, resizing and frame delivery through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).
 
-This repository contains the library and its tests. The application supplies the scene.
+Try the [interactive liquid demo](examples/liquid). Drag the floating drops, press `x` to slice through them, or press `m` to see the particles behind the surface.
 
 ## Install
 
