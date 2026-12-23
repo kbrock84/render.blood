@@ -1,0 +1,103 @@
+namespace render.blood
+
+// Drawing coordinates are independent of raster resolution. All primitives
+// accept fractional coordinates and clip to the target, including negative x/y.
+@derive(Copy)
+pub struct V2 { x: f64, y: f64 }
+
+pub fn xy(x: f64, y: f64) -> V2 { V2 { x, y } }
+pub fn V2.plus(a: V2, b: V2) -> V2 { xy(a.x + b.x, a.y + b.y) }
+pub fn V2.minus(a: V2, b: V2) -> V2 { xy(a.x - b.x, a.y - b.y) }
+pub fn V2.times(a: V2, k: f64) -> V2 { xy(a.x * k, a.y * k) }
+pub fn V2.dot(a: V2, b: V2) -> f64 { a.x * b.x + a.y * b.y }
+pub fn V2.norm(a: V2) -> f64 { a.dot(a).sqrt() }
+pub fn V2.limit(a: V2, speed: f64) -> V2 {
+    if a.dot(a) > speed * speed { a.times(speed / a.norm()) } else { a }
+}
+
+pub fn unit_value(a: f64) -> f64 { a.max(0.0).min(1.0) }
+pub fn channel(a: f64) -> u8 { (a.max(0.0).min(255.0) + 0.5).to_u64().to_u8() }
+
+@derive(Copy)
+pub struct Pigment { r: f64, g: f64, b: f64 }
+
+pub fn pigment(hex: u32) -> Pigment {
+    Pigment { r: ((hex >> 16) & 255).to_f64(), g: ((hex >> 8) & 255).to_f64(), b: (hex & 255).to_f64() }
+}
+
+pub struct Canvas {
+    width: u64
+    height: u64
+    scale: f64
+    rgb: Vec<u8>
+}
+
+pub fn Canvas.create(width: u64, height: u64, logical_width: f64) -> Canvas {
+    Canvas { width, height, scale: width.to_f64() / logical_width, rgb: Vec.zeroed_u8(width * height * 3) }
+}
+
+pub fn Canvas.background(mut c: Canvas, hex: u32) {
+    let color = pigment(hex)
+    let red = channel(color.r)
+    let green = channel(color.g)
+    let blue = channel(color.b)
+    for i in 0..(c.width * c.height) {
+        c.rgb[i * 3] = red
+        c.rgb[i * 3 + 1] = green
+        c.rgb[i * 3 + 2] = blue
+    }
+}
+
+pub fn Canvas.pixel(mut c: Canvas, x: u64, y: u64, p: Pigment, alpha: f64) {
+    if x >= c.width || y >= c.height || alpha <= 0.0 { return }
+    let i = (y * c.width + x) * 3
+    let a = unit_value(alpha)
+    c.rgb[i] = channel(c.rgb[i].to_f64() * (1.0 - a) + p.r * a)
+    c.rgb[i + 1] = channel(c.rgb[i + 1].to_f64() * (1.0 - a) + p.g * a)
+    c.rgb[i + 2] = channel(c.rgb[i + 2].to_f64() * (1.0 - a) + p.b * a)
+}
+
+pub fn bound_index(v: f64, size: u64) -> u64 { v.max(0.0).min(size.to_f64()).to_u64() }
+
+// A segment with round caps. Coincident endpoints give an antialiased disc.
+pub fn Canvas.stroke(mut c: Canvas, start: V2, finish: V2, thickness: f64, hex: u32, opacity: f64) {
+    if thickness <= 0.0 { return }
+    let a = start.times(c.scale)
+    let b = finish.times(c.scale)
+    let delta = b.minus(a)
+    let inv = 1.0 / delta.dot(delta).max(0.000001)
+    let radius = thickness * c.scale * 0.5 + 0.5
+    let color = pigment(hex)
+    let x0 = bound_index(a.x.min(b.x) - radius, c.width)
+    let x1 = bound_index(a.x.max(b.x) + radius + 1.0, c.width)
+    let y0 = bound_index(a.y.min(b.y) - radius, c.height)
+    let y1 = bound_index(a.y.max(b.y) + radius + 1.0, c.height)
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let q = xy(x.to_f64() + 0.5, y.to_f64() + 0.5).minus(a)
+            let t = unit_value(q.dot(delta) * inv)
+            let d = q.minus(delta.times(t)).norm()
+            if d < radius { c.pixel(x, y, color, unit_value(radius - d) * opacity) }
+        }
+    }
+}
+
+pub fn Canvas.disc(mut c: Canvas, center: V2, radius: f64, hex: u32, opacity: f64) {
+    c.stroke(center, center, 2.0 * radius, hex, opacity)
+}
+
+pub fn Canvas.ring(mut c: Canvas, center: V2, radius: f64, thickness: f64, hex: u32, opacity: f64) {
+    if radius <= 0.0 || thickness <= 0.0 { return }
+    let a = center.times(c.scale)
+    let r = radius * c.scale
+    let h = thickness * c.scale * 0.5 + 0.5
+    let span = r + h + 1.0
+    let color = pigment(hex)
+    for y in bound_index(a.y - span, c.height)..bound_index(a.y + span, c.height) {
+        for x in bound_index(a.x - span, c.width)..bound_index(a.x + span, c.width) {
+            let d = xy(x.to_f64() + 0.5, y.to_f64() + 0.5).minus(a).norm()
+            let diff = (d - r).abs()
+            if diff < h { c.pixel(x, y, color, unit_value(h - diff) * opacity) }
+        }
+    }
+}

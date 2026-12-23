@@ -1,0 +1,46 @@
+namespace render.blood
+
+// The scene never writes to the terminal. Pointer positions are expressed in
+// the same logical coordinates as drawing commands, even after a resize.
+pub trait GraphicScene {
+    fn advance_scene(mut scene: Self, dt: f64);
+    fn draw_scene(mut scene: Self, mut target: Canvas);
+    fn pointer_scene(mut scene: Self, pos: V2, kind: u8, button: u8);
+    fn key_scene(mut scene: Self, key: u32);
+    fn title_scene(scene: Self) -> str from {};
+    fn controls_scene(scene: Self, compact: bool) -> str from {};
+    fn details_scene(scene: Self, compact: bool) -> str from {};
+}
+
+@derive(Copy)
+pub struct Viewport { left: u64, top: u64, cols: u64, rows: u64 }
+
+pub fn viewport(size: std.sys.Winsize, aspect: f64) -> Viewport {
+    let w = size.cols.to_u64()
+    let h = size.rows.to_u64()
+    if w < 36 || h < 12 { return Viewport { left: 0, top: 0, cols: 0, rows: 0 } }
+    let ratio = if size.x_pixels > 0 && size.y_pixels > 0 {
+        size.y_pixels.to_f64() * w.to_f64() / (size.x_pixels.to_f64() * h.to_f64())
+    } else { 2.0 }
+    let shape = aspect * ratio.max(0.5).min(4.0)
+    let cols = std.num.min(w, ((h - 4).to_f64() * shape).to_u64())
+    let rows = std.num.min(h - 4, (cols.to_f64() / shape + 0.5).to_u64())
+    Viewport { left: (w - cols) / 2, top: (h - rows) / 2, cols, rows }
+}
+
+pub fn Viewport.map_pointer(v: Viewport, x: f64, y: f64, bounds: V2) -> V2 {
+    xy(unit_value((x - v.left.to_f64()) / v.cols.to_f64().max(1.0)) * bounds.x,
+       unit_value((y - v.top.to_f64()) / v.rows.to_f64().max(1.0)) * bounds.y)
+}
+
+// Fixed-step updates keep the solver independent of PTY throughput.
+// Discard excessive catch-up after a stall or suspended terminal.
+pub const STEP_NS: u64 = 8333333
+
+pub fn simulate<T: GraphicScene>(mut scene: T, mut remainder: u64, elapsed: u64) {
+    remainder += std.num.min(elapsed, STEP_NS * 12)
+    while remainder >= STEP_NS {
+        scene.advance_scene(1.0 / 120.0)
+        remainder -= STEP_NS
+    }
+}

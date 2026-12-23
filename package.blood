@@ -1,0 +1,9 @@
+Package {
+    name: "render.blood"
+    version: "0.1.0"
+    caps: [.Env, .Tty, .Stdio]
+    ffi: .Some { value: Ffi {} }
+    deps: [
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+    ]
+}

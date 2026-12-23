@@ -1,0 +1,169 @@
+namespace render.blood
+
+// Compact radial kernels accumulate into a scalar field. The isosurface is
+// independent of the particle solver, and can also be painted by hand.
+pub struct Field {
+    width: u64
+    height: u64
+    scale: f64
+    values: Vec<f64>
+    bulk: Vec<f64>
+    stride: u64
+}
+
+pub fn Field.create(c: Canvas) -> Field {
+    let stride = c.width / 4 + 4
+    Field { width: c.width, height: c.height, scale: c.scale,
+        stride, bulk: Vec.filled<f64>(stride * (c.height / 4 + 4), 0.0),
+        values: Vec.filled<f64>(c.width * c.height, 0.0) }
+}
+
+pub fn Field.clear(mut f: Field) {
+    for sample in mut f.values { sample = 0.0 }
+    for sample in mut f.bulk { sample = 0.0 }
+}
+
+// Stretch the surface along the flow while preserving projected area.
+// A wider, quarter-resolution kernel supplies the bulk shape. This lets
+// several particles share one curved reflection as their surfaces meet.
+pub fn Field.add(mut f: Field, center: V2, support: f64, weight: f64, velocity: V2 = V2 { x: 0.0, y: 0.0 }) {
+    if support <= 0.0 { return }
+    let a = center.times(f.scale)
+    let r = support * f.scale
+    let inv = 1.0 / (r * r)
+    let speed = velocity.norm()
+    let axis = velocity.times(1.0 / speed.max(0.00001))
+    let stretch = 1.0 + unit_value((speed - 55.0) / 655.0) * 0.74
+    let span = r * stretch
+    let across = stretch * stretch
+    let along = 1.0 / across - across
+    let x0 = bound_index(a.x - span, f.width)
+    let x1 = bound_index(a.x + span + 1.0, f.width)
+    for y in bound_index(a.y - span, f.height)..bound_index(a.y + span + 1.0, f.height) {
+        let dy = y.to_f64() + 0.5 - a.y
+        for x in x0..x1 {
+            let dx = x.to_f64() + 0.5 - a.x
+            let s = dx * axis.x + dy * axis.y
+            let v = 1.0 - ((dx * dx + dy * dy) * across + s * s * along) * inv
+            if v > 0.0 { f.values[y * f.width + x] += weight * v * v * v }
+        }
+    }
+    let b = a.times(0.25).plus(xy(1.0, 1.0))
+    let reach = r * 0.92
+    let falloff = 1.0 / (reach * reach)
+    let h = f.height / 4 + 4
+    let start = bound_index(b.x - reach, f.stride)
+    let end = bound_index(b.x + reach + 1.0, f.stride)
+    for y in bound_index(b.y - reach, h)..bound_index(b.y + reach + 1.0, h) {
+        let dy = y.to_f64() - b.y
+        let k = 1.0 - dy * dy * falloff
+        for x in start..end {
+            let dx = x.to_f64() - b.x
+            let q = k - dx * dx * falloff
+            if q > 0.0 { f.bulk[y * f.stride + x] += weight * q * q * q }
+        }
+    }
+}
+
+pub struct SurfaceLight {
+    dark: Pigment
+    light: Pigment
+    rim: Pigment
+    gloss: f64
+    relief: f64
+}
+
+priv fn lobe(a: f64) -> f64 {
+    let v = (1.0 - a * a).max(0.0)
+    v * v * v
+}
+
+// Interpolate the coarse field and its central differences. A single bead has
+// a spherical normal. Dense regions use the broad surface plus local ripples.
+priv fn surface(f: Field, x: u64, y: u64, v: f64, dx: f64, dy: f64, relief: f64) -> V3 {
+    let w = f.stride
+    let col = x / 4 + 1
+    let row = y / 4 + 1
+    let i = row * w + col
+    let u = ((x % 4).to_f64() + 0.5) * 0.25
+    let t = ((y % 4).to_f64() + 0.5) * 0.25
+    let a = f.bulk[i]
+    let b = f.bulk[i + 1]
+    let c = f.bulk[i + w]
+    let d = f.bulk[i + w + 1]
+    let density = (a + u * (b - a)) * (1.0 - t) + (c + u * (d - c)) * t
+    let gx0 = (b - f.bulk[i - 1]) * (1.0 - u) + (f.bulk[i + 2] - a) * u
+    let gx1 = (d - f.bulk[i + w - 1]) * (1.0 - u) + (f.bulk[i + w + 2] - c) * u
+    let gy0 = (c - f.bulk[i - w]) * (1.0 - u) + (d - f.bulk[i + 1 - w]) * u
+    let gy1 = (f.bulk[i + 2 * w] - a) * (1.0 - u) + (f.bulk[i + 2 * w + 1] - b) * u
+    let gx = (gx0 + t * (gx1 - gx0)) * f.scale * 0.125
+    let gy = (gy0 + t * (gy1 - gy0)) * f.scale * 0.125
+    let mass = unit_value((density - 1.0) * 0.32)
+    let edge = v.max(0.0)
+    let grad = (dx * dx + dy * dy + 0.000001).sqrt()
+    let radial = (unit_value(1.0 - f.values[y * f.width + x]) / (edge + 0.009)).sqrt() * 0.86 / grad
+    let local = relief * (0.56 + 0.44 / (1.0 + 2.0 * edge)) / (edge + 0.025).sqrt()
+    let detail = radial * (1.0 - mass) + local * mass
+    let body = mass * 8.4 / (density + 2.0).sqrt() * unit_value(edge * 3.5)
+    xyz(-gx * body - dx * detail, -gy * body - dy * detail, 1.0).normal()
+}
+
+// Reflected studio lights, warm backlighting and a narrow grazing reflection.
+// Inset is distance to the liquid boundary, estimated in logical units.
+priv fn light_at(m: SurfaceLight, n: V3, density: f64, inset: f64, gradient: f64) -> Pigment {
+    let rx = 2.0 * n.x * n.z
+    let ry = 2.0 * n.y * n.z
+    let rz = 2.0 * n.z * n.z - 1.0
+    let face = unit_value(rz * 4.0 + 0.6)
+    let edge = 1.0 - n.z
+    let fresnel = edge * edge * edge * edge * edge
+    let panel = ry + 0.69 - rx * 0.22
+    let window = lobe((rx + 0.26) * 1.64) * face
+    // Broaden sharp reflections that would flicker across subpixel droplets.
+    let focus = 1.0 - 0.68 * unit_value((gradient - 0.058) * 6.9)
+    let key = (1.15 * lobe(panel * 16.0 * focus) + 0.17 * lobe(panel * 4.2)
+        + 0.29 * lobe((panel - 0.099) * 28.0 * focus)) * window
+    let point = lobe((rx + 0.53) * 8.4 * focus) * lobe((ry + 0.48) * 10.0 * focus) * face
+    let strip = lobe((rx - 0.86 + ry * 0.17) * 13.0 * focus) * lobe((ry + 0.22) * 1.49) * face
+    let bounce = lobe((ry - 0.72 + 0.22 * rx) * 6.0) * unit_value(-rz * 3.5) * unit_value(0.6 + rx)
+    let fill = lobe((ry + 0.41) * 1.9) * lobe((rx + 0.18) * 1.45) * face
+    let soft = 0.21 * lobe((rx + 0.88) * 7.0) * lobe(ry * 1.42)
+    let sky = 0.066 * fill + 0.15 * lobe((n.y + 0.86) * 4.8)
+    let horizon = lobe((ry + 0.18 + 0.22 * rx) * 5.0) * lobe((rx - 0.55) * 2.75) * face
+    let bevel = lobe((n.z - 0.39) * 8.6) * unit_value(-0.77 * n.y - 0.63 * n.x)
+    let reflectance = m.gloss * (1.0 + 4.0 * fresnel) * (0.56 + 0.44 * focus)
+    let white = reflectance * (key + 1.28 * point + 0.30 * bounce + soft)
+    let cool = reflectance * (0.84 * strip + sky + 0.42 * bevel + 0.057 * horizon)
+    let film = 1.0 / (1.0 + density.max(0.0) * 2.9)
+    let back = unit_value(0.36 + n.y * 0.65 + n.x * 0.51)
+    let contour = unit_value(inset * 0.35)
+    let red = (0.068 + film * 0.42 + 0.23 * lobe((n.z - 0.72) * 3.35)) * (0.48 + back) * (0.11 + 0.89 * contour)
+    let rim = (0.43 * lobe((n.z - 0.31) * 9.0) + 0.32 * lobe((n.z - 0.63) * 6.4)) * back * back * contour
+    Pigment {
+        r: m.dark.r + m.light.r * red + m.rim.r * rim + 273.0 * white + 180.0 * cool
+        g: m.dark.g + m.light.g * red + m.rim.g * rim + 255.0 * white + 218.0 * cool
+        b: m.dark.b + m.light.b * red + m.rim.b * rim + 248.0 * white + 255.0 * cool
+    }
+}
+
+pub fn Field.shade(f: Field, mut c: Canvas, threshold: f64, m: SurfaceLight) {
+    if f.width != c.width || f.height != c.height || f.width < 3 || f.height < 3 { return }
+    let w = f.width
+    for y in 1..(f.height - 1) {
+        for x in 1..(w - 1) {
+            let i = y * w + x
+            let v = f.values[i] - threshold
+            if v < -0.19 { continue }
+            let dx = (f.values[i + 1] - f.values[i - 1]) * 0.5
+            let dy = (f.values[i + w] - f.values[i - w]) * 0.5
+            let gradient = (dx * dx + dy * dy + 0.000001).sqrt()
+            let inset = v / gradient
+            let a = unit_value(0.5 + inset)
+            if a > 0.0 {
+                let n = surface(f, x, y, v, dx * f.scale, dy * f.scale, m.relief)
+                let p = light_at(m, n, v, inset / f.scale, gradient)
+                c.pixel(x, y, p, a)
+            }
+        }
+    }
+}

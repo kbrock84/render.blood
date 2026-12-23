@@ -1,0 +1,43 @@
+namespace render.blood
+
+test "logical coordinates clip, alpha blend, and scale with the raster" {
+    let c = Canvas.create(64, 32, 32.0)
+    c.background(0x000000)
+    c.stroke(xy(-200.0, 4.0), xy(18.0, 4.0), 3.0, 0xff0000, 0.5)
+    assert c.rgb[(8 * 64 + 27) * 3] == 128
+    assert c.rgb[(8 * 64 + 52) * 3] == 0
+    c.disc(xy(32.0, 16.0), 2.0, 0xffffff, 1.0)
+    assert c.rgb[64 * 32 * 3 - 1] == 255
+    let area = Viewport { left: 10, top: 3, cols: 80, rows: 20 }
+    let p = area.map_pointer(50.0, 13.0, xy(32.0, 16.0))
+    assert p.x == 16.0 && p.y == 8.0
+}
+
+test "flow stretches the drop in its direction of motion and both fields reset" {
+    let c = Canvas.create(97, 65, 97.0)
+    let f = Field.create(c)
+    let point = xy(48.5, 32.5)
+    f.add(point, 15.0, 1.0)
+    let center = 32u64 * 97 + 48
+    assert f.values[center + 8] == f.values[center + 8 * 97]
+    f.clear()
+    f.add(point, 15.0, 1.0, xy(650.0, 0.0))
+    assert f.values[center + 8] > 0.38 && f.values[center + 8 * 97] < 0.38
+    assert f.bulk[8 * f.stride + 12] > 0.0
+    f.clear()
+    for sample in f.values { assert sample == 0.0 }
+    for sample in f.bulk { assert sample == 0.0 }
+}
+
+test "depth ordering and near clipping" {
+    let c = Canvas.create(64, 64, 64.0)
+    let depth = Depth.create(c)
+    let cam = Camera { center: xy(32.0, 32.0), focal: 40.0, near: 1.0 }
+    let idx = 3 * (32 * 64 + 32)
+    depth.triangle(mut c, cam, xyz(-1.0,-1.0,2.0), xyz(1.0,-1.0,2.0), xyz(0.0,1.0,2.0), pigment(0xff0000))
+    depth.triangle(mut c, cam, xyz(-1.0,-1.0,4.0), xyz(1.0,-1.0,4.0), xyz(0.0,1.0,4.0), pigment(0xffffff))
+    assert c.rgb[idx] == 255 && c.rgb[idx + 1] == 0
+    depth.clear()
+    depth.triangle(mut c, cam, xyz(-1.0,-1.0,2.0), xyz(1.0,-1.0,2.0), xyz(0.0,1.0,0.5), pigment(0x00ff00))
+    assert c.rgb[idx] == 0 && c.rgb[idx + 1] == 255
+}

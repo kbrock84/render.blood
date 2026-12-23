@@ -1,0 +1,54 @@
+namespace render.blood
+
+// Kitty direct transport. Alternate two private IDs, publishing the whole next
+// frame before retiring the previous one. This needs neither temporary images
+// nor terminal-side animation support. Always suppress terminal replies.
+pub struct PixelStream {
+    first: u64
+    current: u64 = 0
+    compressor: std.compress.deflate.CompressScratch
+    compressed: Vec<u8> = []
+    packet: str = ""
+}
+
+pub fn PixelStream.create(first: u64) -> PixelStream {
+    PixelStream { first, compressor: std.compress.deflate.CompressScratch.new() }
+}
+
+pub fn PixelStream.erase(mut stream: PixelStream) -> str {
+    let id = stream.current
+    stream.current = 0
+    if id == 0 { "" } else { "\x1b_Ga=d,d=I,i=$id,q=2\x1b\\" }
+}
+
+pub fn PixelStream.encode(mut stream: PixelStream, c: Canvas, v: Viewport) {
+    stream.packet.clear()
+    stream.compressed.clear()
+    let _ = std.compress.deflate.deflate_zlib_level_with_scratch_into(
+        c.rgb.view_of(), 1, mut stream.compressor, mut stream.compressed)
+    let id = if stream.current == stream.first { stream.first + 1 } else { stream.first }
+    let row = v.top + 1
+    let col = v.left + 1
+    let w = c.width
+    let h = c.height
+    let cols = v.cols
+    let rows = v.rows
+    stream.packet.push("\x1b[${row};${col}H")
+    let start = 0u64
+    while start < stream.compressed.len() {
+        // Each 3072-byte group encodes into a maximum of 4096 ASCII bytes.
+        let end = std.num.min(start + 3072, stream.compressed.len())
+        let m = if end < stream.compressed.len() { "1" } else { "0" }
+        if start == 0 {
+            stream.packet.push("\x1b_Ga=T,f=24,o=z,s=$w,v=$h,c=$cols,r=$rows,i=$id,p=1,C=1,q=2,m=$m;")
+        } else {
+            stream.packet.push("\x1b_Gq=2,m=$m;")
+        }
+        std.enc.push_base64(mut stream.packet, stream.compressed.view_of()[start..end], end - start, .Standard)
+        stream.packet.push("\x1b\\")
+        start = end
+    }
+    let old = stream.erase()
+    stream.packet.push(old)
+    stream.current = id
+}

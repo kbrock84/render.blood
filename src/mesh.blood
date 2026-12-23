@@ -1,0 +1,87 @@
+namespace render.blood
+
+// Camera space looks down positive Z. Projected depth uses reciprocal Z so
+// overlapping triangles stay correctly ordered after perspective projection.
+@derive(Copy)
+pub struct V3 { x: f64, y: f64, z: f64 }
+
+pub fn xyz(x: f64, y: f64, z: f64) -> V3 { V3 { x, y, z } }
+pub fn V3.delta(a: V3, b: V3) -> V3 { xyz(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn V3.inner(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn V3.cross(a: V3, b: V3) -> V3 {
+    xyz(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+pub fn V3.normal(a: V3) -> V3 {
+    let len = a.inner(a).sqrt().max(0.0000001)
+    xyz(a.x / len, a.y / len, a.z / len)
+}
+
+@derive(Copy)
+pub struct Camera { center: V2, focal: f64, near: f64 }
+
+pub fn Camera.project(camera: Camera, p: V3) -> V3 {
+    let inverse = 1.0 / p.z
+    xyz(camera.center.x + camera.focal * p.x * inverse, camera.center.y + camera.focal * p.y * inverse, inverse)
+}
+
+pub struct Depth { w: u64, h: u64, z: Vec<f64> }
+
+pub fn Depth.create(c: Canvas) -> Depth {
+    Depth { w: c.width, h: c.height, z: Vec.filled<f64>(c.width * c.height, 0.0) }
+}
+
+pub fn Depth.clear(mut depth: Depth) {
+    for value in mut depth.z { value = 0.0 }
+}
+
+priv fn raster(mut depth: Depth, mut c: Canvas, a: V3, b: V3, d: V3, color: Pigment) {
+    let u = xy(b.x - a.x, b.y - a.y)
+    let v = xy(d.x - a.x, d.y - a.y)
+    let det = u.x * v.y - u.y * v.x
+    if det.abs() < 0.000001 { return }
+    let inv = 1.0 / det
+    let x0 = bound_index(a.x.min(b.x).min(d.x) * c.scale, c.width)
+    let x1 = bound_index(a.x.max(b.x).max(d.x) * c.scale + 1.0, c.width)
+    let y0 = bound_index(a.y.min(b.y).min(d.y) * c.scale, c.height)
+    let y1 = bound_index(a.y.max(b.y).max(d.y) * c.scale + 1.0, c.height)
+    for y in y0..y1 {
+        let dy = (y.to_f64() + 0.5) / c.scale - a.y
+        for x in x0..x1 {
+            let dx = (x.to_f64() + 0.5) / c.scale - a.x
+            let k = (dx * v.y - dy * v.x) * inv
+            let l = (dy * u.x - dx * u.y) * inv
+            if k < -0.0000001 || l < -0.0000001 || k + l > 1.0000001 { continue }
+            let z = a.z + k * (b.z - a.z) + l * (d.z - a.z)
+            let i = y * c.width + x
+            if z > depth.z[i] {
+                depth.z[i] = z
+                c.pixel(x, y, color, 1.0)
+            }
+        }
+    }
+}
+
+priv fn cut_edge(a: V3, b: V3, z: f64) -> V3 {
+    let k = (z - a.z) / (b.z - a.z)
+    xyz(a.x + k * (b.x - a.x), a.y + k * (b.y - a.y), z)
+}
+
+pub fn Depth.triangle(mut depth: Depth, mut c: Canvas, camera: Camera, a: V3, b: V3, d: V3, color: Pigment) {
+    if camera.near <= 0.0 || c.width != depth.w || c.height != depth.h { return }
+    if a.z >= camera.near && b.z >= camera.near && d.z >= camera.near {
+        raster(mut depth, mut c, camera.project(a), camera.project(b), camera.project(d), color)
+        return
+    }
+    // Clip against the near plane before perspective division.
+    let clipped: Vec<V3> = []
+    let prev = d
+    for p in [a, b, d] {
+        if (prev.z < camera.near) != (p.z < camera.near) {
+            clipped.push(camera.project(cut_edge(prev, p, camera.near)))
+        }
+        if p.z >= camera.near { clipped.push(camera.project(p)) }
+        prev = p
+    }
+    if clipped.len() >= 3 { raster(mut depth, mut c, clipped[0], clipped[1], clipped[2], color) }
+    if clipped.len() == 4 { raster(mut depth, mut c, clipped[0], clipped[2], clipped[3], color) }
+}
