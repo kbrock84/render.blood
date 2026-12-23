@@ -152,3 +152,55 @@ test "panning a label off the left edge preserves the visible suffix" {
     }
     assert lit
 }
+
+// Use an exact channel count so both sides of the nine-byte crossover
+// are covered, including a change that stops in the middle of a pixel.
+priv fn paint_channels(mut c: Canvas, count: u64, target: bool) {
+    c.background(0x000000)
+    if target {
+        for i in 0..count { c.rgb[i] = 255 }
+    }
+}
+
+test "fade storage switches at the RGB budget and releases both forms" {
+    let c = Canvas.create(12,6,12.0)
+    let limit = c.rgb.len()/9
+    for count in [0u64, limit, limit+1, c.rgb.len()] {
+        c.cached(count,paint_channels,true,0.0)
+        c.cached(count,paint_channels,false,0.25)
+        assert c.cache.changes.len()*8+c.cache.previous.len() <= c.rgb.len()
+        if count <= limit {
+            assert c.cache.changes.len() == count && c.cache.previous.len() == count
+        } else {
+            assert c.cache.changes.is_empty() && c.cache.previous.len() == c.rgb.len()
+        }
+        if count > 0 { assert c.rgb[0] == 64 && c.patch.contains(xy(0.0,0.0)) }
+        if count == limit+1 { assert !c.patch.contains(xy(11.0,5.0)) }
+        c.background(0xabcdef)
+        c.cached(count,paint_channels,false,0.75)
+        for k in 0..c.rgb.len() {
+            if k < count { assert c.rgb[k] == 191 } else { assert c.rgb[k] == 0 }
+        }
+        c.cached(count,paint_channels,false)
+        assert c.cache.previous.is_empty() && c.cache.changes.is_empty() && !c.cache.target
+        assert c.patch.w == 0.0
+        c.background(0xabcdef)
+        c.cached(count,paint_channels,false)
+        for k in 0..c.rgb.len() {
+            if k < count { assert c.rgb[k] == 255 } else { assert c.rgb[k] == 0 }
+        }
+    }
+}
+
+test "a restarted fade drops the old endpoint and can skip straight to completion" {
+    let c = Canvas.create(20,10,20.0)
+    let all = c.rgb.len()
+    c.cached(all,paint_channels,true,0.0)
+    c.cached(all,paint_channels,false,0.5)
+    assert c.cache.previous.len() == all
+    c.cached(1u64,paint_channels,true,0.0)
+    assert c.cache.previous.is_empty() && c.cache.changes.is_empty()
+    c.cached(1u64,paint_channels,false)
+    assert c.rgb[0] == 255 && c.rgb[1] == 0 && c.cache.pixels[0] == 255
+    assert c.cache.previous.is_empty() && c.cache.changes.is_empty()
+}
