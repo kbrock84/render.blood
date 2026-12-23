@@ -4,7 +4,7 @@ Drag through the floating drops and release to throw them. Press `x` to cut thro
 
 ## Run
 
-Use Blood 0.0.19 on Linux or WSL in a terminal that supports the Kitty graphics protocol. The demo needs at least 36 columns and 12 rows. From the repository root, run
+Use Blood 0.0.20 on Linux or WSL in a terminal that supports the Kitty graphics protocol. The demo needs at least 36 columns and 12 rows. From the repository root, run
 
 ```sh
 blood pkg fetch

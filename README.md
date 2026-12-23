@@ -46,7 +46,7 @@ Both settings work with either example. Debug mode prints the selected device to
 
 ## Install
 
-Tested on Linux under WSL with Blood 0.0.19. For an interactive application, add these fields to the root `Package` in `package.blood`. Merge the grant into any existing list and keep any existing FFI declaration. The host uses `std.os.Libc`, and Blood requires a separate grant for the transitive `terminal` dependency.
+Tested on Linux under WSL with Blood 0.0.20. For an interactive application, add these fields to the root `Package` in `package.blood`. Merge the grant into any existing list and keep any existing FFI declaration. The host uses `std.os.Libc`, and Blood requires a separate grant for the transitive `terminal` dependency.
 
 ```blood
 ffi: .Some { value: Ffi {} }
