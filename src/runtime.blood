@@ -79,6 +79,7 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
     let input = std.bytes.Bytes.new()
     let bounds = xy(c.width.to_f64() / c.scale, c.height.to_f64() / c.scale)
     let manual = cell_override(std.sys.Env.var("RENDER_CELL") ?? "")
+    let display = cell_override(std.sys.Env.var("RENDER_DISPLAY_CELL") ?? "")
     if awaiting_da { std.sys.Stdio.write_out(PROBE)? }
     let deadline = std.perf.now_ns() + 200000000
     let reply = xy(0.0, 0.0)
@@ -115,7 +116,8 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
             stream.protocol = .Ansi
             measured = true
         }
-        let v = output_view(w, h, cell, bounds.x / bounds.y, if ui { 0 } else { 4 },stream.protocol)
+        let layout = layout_cell(stream.protocol,cell,display)
+        let v = output_view(w, h, cell, bounds.x / bounds.y, if ui { 0 } else { 4 },stream.protocol,layout)
         let active = v.rows > 0 && v.cols > 0
         if changed || measured {
             measured = false
@@ -147,7 +149,7 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
                 std.sys.Stdio.write_out(next)?
                 caption = next
             }
-            if ui { resize_ui(mut c, bounds, v, cell) }
+            if ui { resize_ui(mut c, bounds, v, layout) }
             if resized {
                 resized = false
                 if dispatch(mut scene, event, .Resize { width: c.width, height: c.height }, mut redraw) { return }
@@ -163,8 +165,13 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
             draw(mut scene, mut c)
             if debug && description == "" {
                 description = output_description(stream.protocol,cell,c.width,c.height)
+                if display.x > 0.0 && effective_protocol(stream.protocol,cell) is .Sixel {
+                    let dx = display.x
+                    let dy = display.y
+                    description.push(" display=${dx}x$dy")
+                }
             }
-            send_output(mut stream,c,v,cell,h)?
+            send_output(mut stream,c,v,cell,h,ui && layout.y != cell.y)?
             due = now + (if ui { 16666667u64 } else { FRAME_NS })
             redraw = ui && c.animate
         }

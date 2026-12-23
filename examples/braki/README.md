@@ -23,6 +23,8 @@ The editor draws text from outlines at the fitted pixel resolution. If WSL or a 
 RENDER_CELL=13x29 ./braki
 ```
 
+Windows Terminal reports a virtual SIXEL grid. For stretched graphics there, use `RENDER_DISPLAY_CELL` with your physical cell size and leave `RENDER_CELL` unset. See [terminal output](../../README.md#terminal-output) for a measurement example.
+
 Use the regular command when automatic detection works. A manual override stays fixed if you change the terminal font size.
 
 The workspace resolves `render.blood` from this checkout. Rebuild after changing the engine. The sample works in memory. Quitting discards edits. Code view describes the diagram and omits manual positions and executable workflow steps. The sample never invokes the Braki CLI.

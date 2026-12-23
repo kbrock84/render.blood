@@ -54,6 +54,8 @@ Auto mode sends a one-pixel Kitty query followed by a primary device attributes 
 
 SIXEL needs accurate cell dimensions to keep pixels and pointer input aligned. If the terminal supplies neither cell nor window pixel dimensions, the runtime uses ANSI until a measurement arrives. Set `RENDER_CELL=10x20` for cells measuring 10 pixels wide by 20 pixels tall. Oversized SIXEL scenes use a smaller centered viewport. At the bottom screen edge, the last partial band may be cropped by up to five pixels to prevent scrolling.
 
+Windows Terminal [reports virtual SIXEL pixels](https://github.com/microsoft/terminal/blob/main/src/terminal/adapter/adaptDispatch.cpp#L3291-L3300). If the picture looks stretched, set `RENDER_DISPLAY_CELL` to the physical width and height of a character in screen pixels. Divide the text area's pixel dimensions (excluding padding and tabs) by its columns and rows. For example, 1694 × 1088 pixels over 121 × 34 cells gives `RENDER_DISPLAY_CELL=14x32 ./examples/braki/braki`. This changes the layout aspect while preserving the reported wire size. Recalibrate after changing fonts or zoom.
+
 SIXEL gradients can show color bands. ANSI keeps the scene interactive but loses fine detail. Use a pixel protocol for reading labels in Braki.
 
 ## GPU acceleration

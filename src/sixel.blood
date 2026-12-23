@@ -9,6 +9,7 @@ priv struct Bin { count: u64 = 0, r: u64 = 0, g: u64 = 0, b: u64 = 0, index: u64
 priv struct ColorBox { start: u64, end: u64, axis: u64, mid: u64, score: u64 }
 
 priv struct Sixel {
+    filtered: Vec<u8> = []
     histogram: Vec<Bin> = []
     keys: Vec<u64> = []
     boxes: Vec<ColorBox> = []
@@ -126,14 +127,13 @@ priv fn sixel_run(mut packet: str, bits: u8, count: u64) {
 
 // Slots are one-based. Multiple rows with the same color at the same
 // column combine into a single six-bit mask. Skip gaps with a zero mask.
-priv fn sixel_band(mut s: Sixel, mut packet: str, c: Canvas, y: u64, w: u64, h: u64) {
+priv fn sixel_band(mut s: Sixel, mut packet: str, rgb: [u8], stride: u64, source_h: u64, y: u64, w: u64, h: u64) {
     let rows = std.num.min(6u64,h-y)
     let offsets: [u64; 6] = [0; 6]
     for dy in 0..rows {
-        let sy = ((y+dy)*2+1)*c.height/(2*h)
-        offsets[dy] = sy*c.width*3
+        let sy = ((y+dy)*2+1)*source_h/(2*h)
+        offsets[dy] = sy*stride
     }
-    let rgb = c.rgb.view_of()
     for x in 0..w {
         for dy in 0..rows {
             let bit = (1u64 << dy).to_u8()
@@ -182,7 +182,26 @@ priv fn sixel_height(h: u64, bottom: bool) -> u64 {
     if bottom && h >= 6 { h-h%6 } else { h }
 }
 
-priv fn sixel_frame(mut s: Sixel, mut packet: str, c: Canvas, v: Viewport, w: u64, h: u64, bottom: bool = false) {
+// When display and wire cells differ, sample between row centers before
+// palette selection. Dropping a whole row can erase a thin text stroke.
+priv fn filter_rows(mut pixels: Vec<u8>, c: Canvas, h: u64) {
+    let stride = c.width*3
+    if pixels.len() != h*stride { pixels = Vec.zeroed_u8(h*stride) }
+    for y in 0..h {
+        let center = (2*y+1)*c.height
+        let scaled = std.num.max(center,h)-h
+        let row = scaled/(2*h)
+        let a = row*stride
+        let b = std.num.min(row+1,c.height-1)*stride
+        let t = (scaled%(2*h))*256/(2*h)
+        for i in 0..stride {
+            let sum = c.rgb[a+i].to_u64()*(256-t)+c.rgb[b+i].to_u64()*t
+            pixels[y*stride+i] = ((sum+128)/256).to_u8()
+        }
+    }
+}
+
+priv fn sixel_frame(mut s: Sixel, mut packet: str, c: Canvas, v: Viewport, w: u64, h: u64, bottom: bool = false, filter: bool = false) {
     if w == 0 || h == 0 || c.width == 0 || c.height == 0 { return }
     if s.columns.len() != w {
         s.columns = Vec.filled<u64>(w,0)
@@ -196,12 +215,19 @@ priv fn sixel_frame(mut s: Sixel, mut packet: str, c: Canvas, v: Viewport, w: u6
     let row = v.top+1
     let col = v.left+1
     packet.push("\x1b[${row};${col}H\x1bP0;1;0q\"1;1;$w;$visible")
-    palette(mut s,mut packet,c.rgb.view_of())
+    let filtered = filter && w == c.width && h != c.height
+    let source_h = if filtered { h } else { c.height }
+    // Keep the borrowed pixels outside the encoder while it fills its bands.
+    let scratch = std.mem.replace(mut s.filtered,[])
+    if filtered { filter_rows(mut scratch,c,h) }
+    let rgb = if filtered { scratch.view_of() } else { c.rgb.view_of() }
+    palette(mut s,mut packet,rgb)
     let y = 0u64
     while y < visible {
         if y != 0 { packet.push("-") }
-        sixel_band(mut s,mut packet,c,y,w,h)
+        sixel_band(mut s,mut packet,rgb,c.width*3,source_h,y,w,h)
         y += 6
     }
+    s.filtered = move scratch
     packet.push("\x1b\\")
 }

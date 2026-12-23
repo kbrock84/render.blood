@@ -79,7 +79,7 @@ priv fn output_description(protocol: Protocol, cell: V2, width: u64, height: u64
     "render.blood protocol: $mode canvas=${width}x$height cell=${cw}x$ch"
 }
 
-priv fn send_output(mut out: Output, c: Canvas, v: Viewport, cell: V2, terminal_rows: u64)
+priv fn send_output(mut out: Output, c: Canvas, v: Viewport, cell: V2, terminal_rows: u64, filter: bool)
     needs { std.sys.Stdio } fails { std.sys.IoError } {
     if c.width == 0 || c.height == 0 { return }
     if out.protocol is .Kitty {
@@ -92,17 +92,26 @@ priv fn send_output(mut out: Output, c: Canvas, v: Viewport, cell: V2, terminal_
     if effective_protocol(out.protocol,cell) is .Sixel {
         let w = (cell.x*v.cols.to_f64()).to_u64()
         let h = (cell.y*v.rows.to_f64()).to_u64()
-        sixel_frame(mut out.sixel,mut out.packet,c,v,w,h,v.top+v.rows == terminal_rows)
+        sixel_frame(mut out.sixel,mut out.packet,c,v,w,h,v.top+v.rows == terminal_rows,filter)
     } else {
         ansi_frame(mut out.packet,c,v)
     }
     std.sys.Stdio.write_out(out.packet)?
 }
 
+// Windows Terminal reports a virtual SIXEL cell (typically 10x20).
+// Layout uses the physical aspect at the wire's horizontal resolution.
+// The packet still uses the terminal's actual SIXEL coordinate system.
+priv fn layout_cell(protocol: Protocol, cell: V2, display: V2) -> V2 {
+    if !(protocol is .Sixel) || cell.x == 0.0 || display.x == 0.0 { return cell }
+    xy(cell.x,cell.x*display.y/display.x)
+}
+
 // SIXEL has no placement scaling. Fit a smaller centered viewport instead
 // of allocating an unbounded raster or stretching mouse coordinates.
-priv fn output_view(w: u64, h: u64, cell: V2, aspect: f64, reserved: u64, protocol: Protocol) -> Viewport {
-    let v = fit_cells(w,h,cell,aspect,reserved)
+priv fn output_view(w: u64, h: u64, cell: V2, aspect: f64, reserved: u64, protocol: Protocol,
+    layout: V2 = V2 { x: 0.0, y: 0.0 }) -> Viewport {
+    let v = fit_cells(w,h,if layout.x > 0.0 { layout } else { cell },aspect,reserved)
     if protocol is .Kitty || protocol is .Auto || v.rows == 0 || v.cols == 0 { return v }
     // Bound the number of escape sequences even for a bogus 65535x65535 PTY.
     let ansi = effective_protocol(protocol,cell) is .Ansi

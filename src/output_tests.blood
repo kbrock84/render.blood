@@ -49,3 +49,17 @@ test "SIXEL reuses its scratch buffers without retaining colors between frames" 
     assert std.text.contains(packet,"#0;2;0;0;100$$#0BBB")
     assert s.keys.len() == 1
 }
+
+test "virtual SIXEL pixels fit the physical cell aspect without changing wire size" {
+    let wire = xy(10.0,20.0)
+    let display = xy(14.0,32.0)
+    let layout = layout_cell(.Sixel,wire,display)
+    let v = output_view(121,34,wire,16.0/9.0,0,.Sixel,layout)
+    assert v.cols == 121 && v.rows == 30 && v.top == 2
+    assert layout_cell(.Kitty,wire,display).y == 20.0
+    let c = Canvas.create(1,4,1.0)
+    c.rgb[3] = 255
+    let pixels: Vec<u8> = []
+    filter_rows(mut pixels,c,2)
+    assert pixels.len() == 6 && pixels[0] == 128 && pixels[3] == 0
+}

@@ -62,14 +62,14 @@ def decode_sixel(frame):
 
 
 class TerminalOutput(unittest.TestCase):
-    def render(self, name, marker, replies=(), mode="auto", pixels=(1280, 720), cell="", resize=False):
+    def render(self, name, marker, replies=(), mode="auto", pixels=(1280, 720), cell="", resize=False, display=""):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 128, *pixels))
         before = termios.tcgetattr(slave)
         env = dict(os.environ, TERM="xterm-256color", RENDER_DEBUG="1", RENDER_CELL=cell,
-                   RENDER_PROTOCOL=mode, RENDER_BACKEND="cpu")
+                   RENDER_PROTOCOL=mode, RENDER_BACKEND="cpu", RENDER_DISPLAY_CELL=display)
         with subprocess.Popen([ROOT / "examples" / name / name], stdin=slave, stdout=slave,
                               stderr=subprocess.PIPE, env=env) as proc:
             data = bytearray()
@@ -142,6 +142,12 @@ class TerminalOutput(unittest.TestCase):
         self.assertIn(b"protocol: sixel", log)
         w, h, _ = decode_sixel(data.split(SIXEL)[1].split(ST)[0])
         self.assertEqual((w, h), (1100, 618))
+
+    def test_virtual_sixel_grid(self):
+        data, log = self.render("braki", SIXEL, (DA,), display="14x32")
+        self.assertIn(b"display=14.0x32.0", log)
+        self.assertIn(b"canvas=1280x731", log)
+        self.assertEqual(decode_sixel(data.split(SIXEL)[1].split(ST)[0])[:2], (1280, 640))
 
     def test_ansi_fallbacks_and_override(self):
         for replies, mode in [((TEXT,), "auto"), ((), "auto"), ((), "ansi"),
