@@ -4,8 +4,12 @@ A real-time CPU renderer for interactive terminal applications written in Blood.
 
 ## Examples
 
-- [Braki graph editor](examples/braki) lets you move and connect blocks, rename them, and inspect the generated diagram. It builds against the library in this checkout.
+- [Braki graph editor](examples/braki) lets you move and connect blocks, rename them, and inspect the generated diagram.
 - Try the [interactive liquid demo](examples/liquid). Drag the floating drops, press `x` to slice through them, or press `m` to see the particles behind the surface.
+
+Every example uses the renderer in this checkout. Run `blood pkg fetch` once at the repository root, then rebuild the example after pulling or editing the library.
+
+When adding an example, register its directory in [workspace.blood](workspace.blood) and use `source: .Path { path: "../.." }` for `render.blood`, as in [the liquid manifest](examples/liquid/package.blood). All examples share the workspace toolchain and root lockfile.
 
 ## Install
 
@@ -67,7 +71,7 @@ The [UI drawing helpers](src/widgets.blood) use logical canvas coordinates. Reus
 
 [`Canvas.label` and `OutlineFont.measure`](src/text.blood) take a line height in logical units. Supply closed contours and an advance per printable ASCII glyph, in byte order from space through tilde. Each edge uses the same units as the font height, with y increasing downwards. Fill uses the even-odd rule. Other bytes use the question mark glyph. The [example font loader](examples/braki/src/font.blood) shows how to embed outlines without a system font dependency.
 
-## Check the library and editor
+## Check the library and examples
 
 ```sh
 blood pkg fetch
