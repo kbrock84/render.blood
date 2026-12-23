@@ -3,7 +3,7 @@ namespace braki
 priv const TEXT: u32 = 0xf0eef9
 priv const MUTED: u32 = 0xaaa8bd
 priv const LILAC: u32 = 0xb69aff
-priv const BORDER: u32 = 0x252531
+priv const BORDER: u32 = 0x1f1e2a
 
 priv fn inset(r: render.blood.Rect, d: f64) -> render.blood.Rect {
     area(r.x + d, r.y + d, r.w - 2.0 * d, r.h - 2.0 * d)
@@ -77,62 +77,37 @@ priv fn draw_card(mut c: render.blood.Canvas, s: Board, i: u64) {
     let n = s.nodes[i]
     let col = accent(n.kind)
     let active = i == s.selected || i == s.source
-    for j in 1..8u64 {
-        c.panel(inset(r, -j.to_f64()*1.9), 3.0 + j.to_f64(), col, if active { 0.055 } else { 0.015 })
-    }
-    c.panel(r, 3.0, col, 0.95)
-    let base = inset(r, if active { 2.5 } else { 1.3 })
-    c.panel(base, 2.0, 0x11111b)
-    c.panel(base, 2.0, col, if active { 0.24 } else { 0.07 })
-    for j in 0..8u64 {
-        let d = j.to_f64()
-        c.panel(area(base.x, base.y+d, base.w, 1.0), 0.0, 0xffffff, (8.0 - d) * 0.012)
-    }
+    let hovered = s.hot == i
+    let lamp = if s.on_board() { 1.0 } else { 0.0 }
+    let focus = if active { 1.0 } else if hovered { 0.62 } else { 0.0 }
+    c.glass(r, render.blood.Glass { tint: col, focus, power: lamp, lamp: s.mouse, zoom: z })
     let mid = r.y + r.h*0.5
-    icon(mut c, pt(r.x + 23.0*z, mid), z*1.12, n.kind)
+    icon(mut c, pt(r.x + 23.0*z, mid), z*0.97, n.kind)
     let name = if s.editing && i == s.selected { s.draft.clone() } else { n.label.clone() }
-    let h = 19.0f64.min(19.0 * 146.0 / s.font.measure(name, 19.0).max(1.0)) * z
-    let x = r.x + 44.0*z
+    let h = 16.8f64.min(16.8 * (r.w/z-54.0) / s.font.measure(name, 16.8).max(1.0)) * z
+    let x = r.x + 39.0*z
     if s.editing && i == s.selected && s.replace_label {
         c.panel(area(x-2.0, mid-h*0.6, s.font.measure(name, h)+5.0, h*1.2), 1.0, 0x695796)
     }
-    c.label(s.font, pt(x, mid - h*0.5), name, h, TEXT)
+    let group = n.kind == 3 && !s.editing
+    let line = if group { mid-9.0*z } else { mid }
+    c.label(s.font, pt(x, line-h*0.5), name, h, TEXT)
+    if group {
+        let count = 0u64
+        for w in s.wires { if w.a == i || w.b == i { count += 1 } }
+        c.label(s.font, pt(x, mid+2.0*z), "$count links", 14.0*z, MUTED)
+    }
     if s.editing && i == s.selected {
         c.panel(area(x + s.font.measure(name, h) + 2.0, mid - 10.0*z, 1.6, 20.0*z), 0.0, LILAC)
     }
-    if active {
+    if hovered && s.tool == SELECT {
+        let p = pt(r.x+r.w, mid)
+        c.disc(p, 11.0, 0x100d19, 1.0)
+        c.disc(p, 9.4, LILAC, 1.0)
+        c.stroke(pt(p.x-3.6, mid),pt(p.x+3.6, mid),1.6,0x161222,1.0)
+        c.stroke(pt(p.x, mid-3.6),pt(p.x, mid+3.6),1.6,0x161222,1.0)
+    } else if active {
         c.disc(pt(r.x, mid), 4.0, col, 1.0)
         c.disc(pt(r.x+r.w, mid), 4.0, col, 1.0)
-    }
-}
-
-priv fn draw_wire(mut c: render.blood.Canvas, s: Board, edge: Wire) {
-    let a = s.view.screen(s.nodes[edge.a].pos)
-    let b = s.view.screen(s.nodes[edge.b].pos)
-    let col = accent(s.nodes[edge.a].kind)
-    let z = s.view.zoom
-    let dx = if b.x < a.x { -1.0 } else { 1.0 }
-    let dy = if b.y < a.y { -1.0 } else { 1.0 }
-    let side = (b.y - a.y).abs() < 66.0*z
-    let offset = if (a.x - b.x).abs() > 100.0*z { 42.0*z } else { 0.0 }
-    let start = if side { pt(a.x + 102.0*z*dx, a.y) } else { pt(a.x + offset*dx, a.y + 26.0*z*dy) }
-    let inlet = if edge.branch == 0 { offset } else { 0.0 }
-    let tip = if side { pt(b.x - 102.0*z*dx, b.y) } else { pt(b.x - inlet*dx, b.y - 26.0*z*dy) }
-    let dir = if side { pt(dx, 0.0) } else { pt(0.0, dy) }
-    let end = tip.minus(dir.times(7.0*z))
-    let mid = start.plus(end).times(0.5)
-    let p = if side { pt(mid.x, start.y) } else { pt(start.x, mid.y) }
-    let q = if side { pt(mid.x, end.y) } else { pt(end.x, mid.y) }
-    let width = (1.85*z).max(1.0)
-    c.elbow(start, p, mid, width, col)
-    c.elbow(mid, q, end, width, col)
-    c.arrowhead(tip, dir, 10.0*z, 10.0*z, col)
-    if edge.branch != 0 {
-        let yes = edge.branch == 1
-        let tag = area(mid.x-23.0*z, mid.y-13.0*z, 46.0*z, 26.0*z)
-        let tint = if yes { 0x60efd0 } else { 0xff89ae }
-        c.panel(tag, 3.0, tint)
-        c.panel(inset(tag, 1.0), 2.0, if yes { 0x092b24 } else { 0x341425 })
-        centered(mut c, s, tag, if yes { "Yes" } else { "No" }, 16.0*z, tint)
     }
 }

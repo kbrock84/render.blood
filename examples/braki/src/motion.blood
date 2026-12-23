@@ -1,0 +1,116 @@
+namespace braki
+
+pub fn Board.on_board(s: Board) -> bool {
+    let p = s.mouse
+    if s.still || s.code || s.dragging || p.x < 220.0 || p.y < 56.0 || map_box().contains(p) { return false }
+    if p.y >= 659.0 && p.y < 701.0 && ((p.x >= 242.0 && p.x < 450.0) || (p.x >= 537.0 && p.x < 967.0)) { return false }
+    true
+}
+
+pub fn Board.port(s: Board, i: u64) -> render.blood.V2 {
+    let r = s.card(i)
+    pt(r.x+r.w, r.y+r.h*0.5)
+}
+
+priv fn incident(s: Board, i: u64) -> bool {
+    let w = s.wires[i]
+    s.hovered_wire == i || s.hot == w.a || s.hot == w.b
+}
+
+priv fn focus_at_pointer(mut s: Board, now: u64) {
+    let node = NONE
+    let wire = NONE
+    if s.on_board() {
+        node = s.hit(s.mouse)
+        if node == NONE && s.hot < s.nodes.len() && s.port(s.hot).minus(s.mouse).norm() < 12.0 {
+            node = s.hot
+        }
+        if node == NONE {
+            for i in 0..s.wires.len() {
+                let r = route(s, s.wires[i])
+                if r.path.near(s.mouse, 8.0) || (s.wires[i].branch != 0 && tag_rect(r,s.view.zoom).contains(s.mouse)) {
+                    wire = i
+                    break
+                }
+            }
+        }
+    }
+    if node == s.hot && wire == s.hovered_wire { return }
+    s.hot = node
+    s.hovered_wire = wire
+    s.since = now
+    let low = if node != NONE { 0.12 } else if wire != NONE { 0.78 } else { 1.0 }
+    for i in 0..s.wires.len() {
+        let value = if incident(s,i) { 1.0 } else { low }
+        s.wires[i].before = s.wires[i].light
+        s.wires[i].target = value
+    }
+}
+
+priv fn present(mut s: Board, mut c: render.blood.Canvas) {
+    if s.dirty { focus_at_pointer(mut s, c.frame_ns) }
+    let elapsed = (c.frame_ns-s.since).to_f64()/1000000000.0
+    let t = if s.still || s.code || s.dragging { 1.0 } else { render.blood.unit_value(elapsed/0.46) }
+    let ease = t*t*(3.0-2.0*t)
+    let fade = false
+    let moving = false
+    for i in 0..s.wires.len() {
+        let w = s.wires[i]
+        if w.light != w.target {
+            s.wires[i].light = if t >= 1.0 { w.target } else { w.before+(w.target-w.before)*ease }
+            if t < 1.0 { fade = true }
+        }
+        if incident(s,i) { moving = true }
+    }
+    let cached = !s.dirty && s.cached_width == c.width && s.cache.len() == c.rgb.len()
+    // Paint both endpoints only if a fade survives until the next frame.
+    // Keep just the changed channels so a stationary pointer never causes
+    // the glyphs, glass and light pool to be rasterized at every tick.
+    let finishing = cached && !fade && s.progress < 1.0
+    if !cached {
+        paint(mut c,s,false)
+        s.transition = false
+        s.progress = if fade { ease } else { 1.0 }
+        s.cache.clear()
+        if moving || fade {
+            s.cache = c.rgb.clone()
+            s.cached_width = c.width
+        }
+    } else if !s.transition && s.progress < 1.0 {
+        paint(mut c,s,true)
+        s.changes.clear()
+        s.previous.clear()
+        for i in 0..c.rgb.len() {
+            if c.rgb[i] != s.cache[i] {
+                s.changes.push(i)
+                s.previous.push(s.cache[i])
+            }
+        }
+        s.cache = c.rgb.clone()
+        s.transition = true
+    } else { c.rgb = s.cache.clone() }
+    if cached && fade && s.transition {
+        let mix = (ease-s.progress)/(1.0-s.progress).max(0.000001)
+        for i in 0..s.changes.len() {
+            let k = s.changes[i]
+            c.rgb[k] = render.blood.channel(s.previous[i].to_f64()*(1.0-mix)+c.rgb[k].to_f64()*mix)
+        }
+    }
+    if finishing { s.progress = 1.0 }
+    if moving {
+        for i in 0..s.wires.len() {
+            if incident(s,i) { spark(mut c,s,s.wires[i],elapsed) }
+        }
+    }
+    if !cached || finishing {
+        // Rebase before shrinking to the moving lights alone.
+        c.patch = area(0.0,0.0,0.0,0.0)
+    } else if fade {
+        let bounds = s.bounds()
+        let pad = 15.0*s.view.zoom + 3.0
+        let origin = s.view.screen(pt(bounds.x,bounds.y))
+        c.patch = area(origin.x-pad,origin.y-pad,bounds.w*s.view.zoom+2.0*pad,bounds.h*s.view.zoom+2.0*pad)
+    }
+    s.dirty = false
+    c.animate = fade || moving
+}

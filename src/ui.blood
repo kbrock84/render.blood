@@ -1,6 +1,6 @@
 namespace render.blood
 
-// Static applications own all key bindings except Ctrl-C. Return true from
+// UI applications own all key bindings except Ctrl-C. Return true from
 // key_ui to exit, or from pointer_ui when the display needs a redraw.
 pub trait UiScene {
     fn draw_ui(mut scene: Self, mut target: Canvas);

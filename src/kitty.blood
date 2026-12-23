@@ -1,11 +1,14 @@
 namespace render.blood
 
-// Kitty direct transport. Alternate two private IDs, publishing the whole next
-// frame before retiring the previous one. This needs neither temporary images
-// nor terminal-side animation support. Always suppress terminal replies.
+// Alternate two IDs per layer. A cell-aligned patch can temporarily sit
+// over the base image. Each replacement is visible before we retire the
+// old placement. Deleting an image by ID also releases its pixel storage.
 pub struct PixelStream {
     first: u64
     current: u64 = 0
+    overlay: u64 = 0
+    pixels: Vec<u8> = []
+    base: Vec<u8> = []
     compressor: std.compress.deflate.CompressScratch
     compressed: Vec<u8> = []
     packet: str = ""
@@ -15,22 +18,91 @@ pub fn PixelStream.create(first: u64) -> PixelStream {
     PixelStream { first, compressor: std.compress.deflate.CompressScratch.new() }
 }
 
-pub fn PixelStream.erase(mut stream: PixelStream) -> str {
-    let id = stream.current
-    stream.current = 0
+priv fn retire(id: u64) -> str {
     if id == 0 { "" } else { "\x1b_Ga=d,d=I,i=$id,q=2\x1b\\" }
 }
 
+pub fn PixelStream.erase(mut stream: PixelStream) -> str {
+    let id = stream.current
+    let overlay = stream.overlay
+    stream.base.clear()
+    stream.current = 0
+    stream.overlay = 0
+    let top = retire(overlay)
+    let base = retire(id)
+    "$top$base"
+}
+
+// Crop only on exact cell boundaries. Other placements (fractional cells,
+// capped rasters, or unknown geometry) can introduce sampling seams.
+pub fn PixelStream.present(mut stream: PixelStream, c: Canvas, v: Viewport) {
+    let r = c.patch
+    if stream.current == 0 || stream.base.len() != c.rgb.len() || r.w <= 0.0 || r.h <= 0.0 || v.rows == 0 || v.cols == 0 ||
+        c.width == 0 || c.height == 0 || c.width % v.cols != 0 || c.height % v.rows != 0 {
+        stream.encode(c,v)
+        if c.animate { stream.base = c.rgb.clone() }
+        return
+    }
+    let cw = c.width/v.cols
+    let ch = c.height/v.rows
+    let x0 = bound_index(r.x*c.scale,c.width)/cw
+    let y0 = bound_index(r.y*c.scale,c.height)/ch
+    let x1 = bound_index(((r.x+r.w)*c.scale/cw.to_f64()).ceil(),v.cols)
+    let y1 = bound_index(((r.y+r.h)*c.scale/ch.to_f64()).ceil(),v.rows)
+    if x0 >= x1 || y0 >= y1 || (x1-x0)*(y1-y0)*2 > v.cols*v.rows {
+        stream.encode(c,v)
+        if c.animate { stream.base = c.rgb.clone() }
+        return
+    }
+    let sub = Viewport { left: v.left+x0, top: v.top+y0, cols: x1-x0, rows: y1-y0 }
+    let w = sub.cols*cw
+    let h = sub.rows*ch
+    // Compare against the retained base, never the preceding patch. Opaque
+    // changes over transparent runs compress well even over complex gradients.
+    if stream.pixels.len() != w*h*4 { stream.pixels = Vec.zeroed_u8(w*h*4) }
+    let out = 0u64
+    for y in (y0*ch)..(y1*ch) {
+        let start = (y*c.width+x0*cw)*3
+        for x in 0..w {
+            let i = start + x*3
+            if c.rgb[i] == stream.base[i] && c.rgb[i+1] == stream.base[i+1] && c.rgb[i+2] == stream.base[i+2] {
+                stream.pixels[out] = 0
+                stream.pixels[out+1] = 0
+                stream.pixels[out+2] = 0
+                stream.pixels[out+3] = 0
+            } else {
+                stream.pixels[out] = c.rgb[i]
+                stream.pixels[out+1] = c.rgb[i+1]
+                stream.pixels[out+2] = c.rgb[i+2]
+                stream.pixels[out+3] = 255
+            }
+            out += 4
+        }
+    }
+    stream.compressed.clear()
+    let _ = std.compress.deflate.deflate_zlib_level_with_scratch_into(
+        stream.pixels.view_of(), 1, mut stream.compressor, mut stream.compressed)
+    let id = if stream.overlay == stream.first+2 { stream.first+3 } else { stream.first+2 }
+    transmit(mut stream,sub,w,h,id,"32,z=1")
+    stream.packet.push(retire(stream.overlay))
+    stream.overlay = id
+}
+
 pub fn PixelStream.encode(mut stream: PixelStream, c: Canvas, v: Viewport) {
-    stream.packet.clear()
     stream.compressed.clear()
     let _ = std.compress.deflate.deflate_zlib_level_with_scratch_into(
         c.rgb.view_of(), 1, mut stream.compressor, mut stream.compressed)
     let id = if stream.current == stream.first { stream.first + 1 } else { stream.first }
+    transmit(mut stream,v,c.width,c.height,id,"24")
+    let old = stream.erase()
+    stream.packet.push(old)
+    stream.current = id
+}
+
+priv fn transmit(mut stream: PixelStream, v: Viewport, w: u64, h: u64, id: u64, format: str) {
+    stream.packet.clear()
     let row = v.top + 1
     let col = v.left + 1
-    let w = c.width
-    let h = c.height
     let cols = v.cols
     let rows = v.rows
     stream.packet.push("\x1b[${row};${col}H")
@@ -40,7 +112,7 @@ pub fn PixelStream.encode(mut stream: PixelStream, c: Canvas, v: Viewport) {
         let end = std.num.min(start + 3072, stream.compressed.len())
         let m = if end < stream.compressed.len() { "1" } else { "0" }
         if start == 0 {
-            stream.packet.push("\x1b_Ga=T,f=24,o=z,s=$w,v=$h,c=$cols,r=$rows,i=$id,p=1,C=1,q=2,m=$m;")
+            stream.packet.push("\x1b_Ga=T,f=$format,o=z,s=$w,v=$h,c=$cols,r=$rows,i=$id,p=1,C=1,q=2,m=$m;")
         } else {
             stream.packet.push("\x1b_Gq=2,m=$m;")
         }
@@ -48,7 +120,4 @@ pub fn PixelStream.encode(mut stream: PixelStream, c: Canvas, v: Viewport) {
         stream.packet.push("\x1b\\")
         start = end
     }
-    let old = stream.erase()
-    stream.packet.push(old)
-    stream.current = id
 }

@@ -4,6 +4,7 @@ priv fn palette(i: u64) -> render.blood.Rect { area(12.0, 222.0 + i.to_f64() * 4
 priv fn tool_button(i: u64) -> render.blood.Rect { area(537.0 + i.to_f64() * 86.0, 659.0, 86.0, 42.0) }
 priv fn zoom_button(i: u64) -> render.blood.Rect { area(242.0 + i.to_f64() * 52.0, 659.0, 52.0, 42.0) }
 priv fn tab(i: u64) -> render.blood.Rect { area(563.0 + i.to_f64() * 95.0, 9.0, 95.0, 38.0) }
+priv fn motion_button() -> render.blood.Rect { area(821.0, 9.0, 115.0, 38.0) }
 priv fn fit_button() -> render.blood.Rect { area(1168.0, 9.0, 92.0, 38.0) }
 priv fn map_box() -> render.blood.Rect { area(1102.0, 602.0, 156.0, 99.0) }
 pub fn Board.mini(s: Board) -> render.blood.View2D {
@@ -61,6 +62,7 @@ pub fn Board.page(mut s: Board, down: bool) {
 pub fn Board.press(mut s: Board, p: render.blood.V2) {
     if s.editing { s.editing = false }
     if (s.code && tab(0).contains(p)) || (!s.code && tab(1).contains(p)) { s.toggle_code(); return }
+    if motion_button().contains(p) { s.still = !s.still; return }
     if fit_button().contains(p) { s.code = false; s.fit(); return }
     if p.y < 56.0 { return }
     if p.x < 220.0 {
@@ -155,6 +157,7 @@ pub fn Board.key(mut s: Board, k: u32) -> bool {
         if k == terminal.KEY_UP || k == terminal.KEY_DOWN { s.page(k == terminal.KEY_DOWN) }
         return false
     }
+    if k == 'r' { s.rename(); return false }
     if k == 'v' { s.mode(SELECT) }
     if k == 'h' { s.mode(PAN) }
     if k == 'c' { s.mode(CONNECT) }
@@ -163,7 +166,7 @@ pub fn Board.key(mut s: Board, k: u32) -> bool {
     if k == 'f' { s.fit() }
     if k == '+' || k == '=' { s.zoom(center(), 1.25) }
     if k == '-' { s.zoom(center(), 0.8) }
-    if k == terminal.KEY_DELETE || k == terminal.KEY_BACKSPACE || k == 'x' { s.delete_selected() }
+    if k == terminal.KEY_DELETE || k == terminal.KEY_BACKSPACE || k == 'x' || k == 'd' { s.delete_selected() }
     if k == terminal.KEY_TAB && !s.nodes.is_empty() {
         s.selected = if s.selected == NONE { 0 } else { (s.selected + 1) % s.nodes.len() }
         s.dragging = false

@@ -56,6 +56,7 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
     let decoder = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, 1, 1)
     let input = std.bytes.Bytes.new()
     let bounds = xy(c.width.to_f64() / c.scale, c.height.to_f64() / c.scale)
+    let patches = ui && (std.sys.Env.var("RENDER_FULL_FRAMES") ?? "") != "1"
     let manual = if ui { cell_override(std.sys.Env.var("RENDER_CELL") ?? "") } else { xy(0.0, 0.0) }
     let reply = xy(0.0, 0.0)
     let queried = false
@@ -111,11 +112,15 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
                 caption = next
             }
             if ui { resize_ui(mut c, bounds, v, cell) }
+            c.frame_ns = now
+            c.animate = false
+            c.patch = rect(0.0,0.0,0.0,0.0)
             draw(mut scene, mut c)
-            stream.encode(c, v)
+            if patches { stream.present(c, v) }
+            else { stream.encode(c, v) }
             std.sys.Stdio.write_out(stream.packet)?
-            due = now + FRAME_NS
-            redraw = false
+            due = now + (if ui { 16666667u64 } else { FRAME_NS })
+            redraw = ui && c.animate
         }
         let current = std.perf.now_ns()
         let timeout = if !active || ((paused || ui) && !redraw) { 90i32 }

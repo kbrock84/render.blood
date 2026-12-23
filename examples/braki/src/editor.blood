@@ -1,15 +1,39 @@
 namespace braki
 
+// Narrow specular highlights on the nearest control, in screen space.
+priv fn highlight(mut c: render.blood.Canvas, s: Board, r: render.blood.Rect) {
+    if !r.contains(s.mouse) { return }
+    let x0 = render.blood.bound_index(r.x*c.scale,c.width)
+    let x1 = render.blood.bound_index((r.x+r.w)*c.scale,c.width)
+    let y0 = render.blood.bound_index(r.y*c.scale,c.height)
+    let y1 = render.blood.bound_index((r.y+r.h)*c.scale,c.height)
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = pt(x.to_f64()+0.5,y.to_f64()+0.5).times(1.0/c.scale)
+            let light = render.blood.unit_value(1.0-p.minus(s.mouse).norm()/102.0)
+            let rim = x == x0 || x+1 == x1 || y == y0 || y+1 == y1
+            let col = render.blood.pigment(0xa767ff).mix(render.blood.pigment(0xfff4ff),light*light*light)
+            c.pixel(x,y,col,light*(if rim { 0.65 } else { 0.105 }))
+        }
+    }
+}
+
 priv fn chrome(mut c: render.blood.Canvas, r: render.blood.Rect) {
-    c.panel(r, 6.0, BORDER)
-    c.panel(inset(r, 1.0), 5.0, 0x0e0e15)
+    c.panel(r, 0.0, BORDER)
+    c.panel(inset(r, 1.0), 0.0, 0x060609)
+    for i in 0..24u64 {
+        let k = i.to_f64()/24.0
+        let w = r.w/24.0
+        let value = (1.0-3.0*k).max(0.0) + (k-0.74).max(0.0)*2.0
+        if value > 0.0 { c.panel(area(r.x+w*i.to_f64(),r.y,w,r.h),0.0,0xd3deff,value*0.035) }
+    }
 }
 
 priv fn sidebar(mut c: render.blood.Canvas, s: Board) {
-    c.panel(area(0.0, 0.0, 220.0, 720.0), 0.0, 0x09090e)
+    c.panel(area(0.0, 0.0, 220.0, 720.0), 0.0, 0x060609)
     c.panel(area(219.0, 0.0, 1.0, 720.0), 0.0, BORDER)
     c.label(s.font, pt(18.0, 76.0), "D I A G R A M", 14.0, MUTED)
-    c.panel(area(10.0, 105.0, 198.0, 40.0), 4.0, 0x28203f)
+    c.panel(area(10.0, 105.0, 198.0, 40.0), 4.0, 0x291e48)
     c.panel(area(10.0, 105.0, 3.0, 40.0), 1.0, LILAC)
     let a = pt(33.0, 120.0)
     let b = pt(27.0, 130.0)
@@ -24,7 +48,8 @@ priv fn sidebar(mut c: render.blood.Canvas, s: Board) {
     c.label(s.font, pt(18.0, 190.0), "B L O C K S", 14.0, MUTED)
     for i in 0..8u64 {
         let r = palette(i)
-        if s.tool == ADD && s.kind == i { c.panel(r, 4.0, 0x28203f) }
+        if s.tool == ADD && s.kind == i { c.panel(r, 0.0, 0x291e48) }
+        highlight(mut c,s,r)
         icon(mut c, pt(33.0, r.y+20.0), 0.98, i)
         c.label(s.font, pt(55.0, r.y+10.0), block_name(i), 18.0, TEXT)
         let n = i+1
@@ -40,7 +65,7 @@ priv fn sidebar(mut c: render.blood.Canvas, s: Board) {
 }
 
 priv fn header_bar(mut c: render.blood.Canvas, s: Board) {
-    c.panel(area(0.0, 0.0, 1280.0, 56.0), 0.0, 0x09090e)
+    c.panel(area(0.0, 0.0, 1280.0, 56.0), 0.0, 0x060609)
     c.panel(area(0.0, 55.0, 1280.0, 1.0), 0.0, BORDER)
     c.panel(area(219.0, 0.0, 1.0, 56.0), 0.0, BORDER)
     c.label(s.font, pt(17.0, 8.0), "[", 38.0, LILAC)
@@ -50,16 +75,23 @@ priv fn header_bar(mut c: render.blood.Canvas, s: Board) {
     let nodes = s.nodes.len()
     let wires = s.wires.len()
     c.label(s.font, pt(969.0, 18.0), "$nodes blocks    /    $wires links", 17.0, MUTED)
+    chrome(mut c,area(561.0,7.0,194.0,42.0))
     for i in 0..2u64 {
         let active = s.code == (i == 1)
         let r = tab(i)
         if active {
-            c.panel(r, 4.0, 0x271f40)
+            c.panel(r, 0.0, 0x291e48)
             c.panel(area(r.x+4.0, r.y+36.0, r.w-8.0, 2.0), 1.0, LILAC)
         }
+        highlight(mut c,s,r)
         centered(mut c, s, r, if i == 0 { "Canvas" } else { "</>  Code" }, 18.0, if active { 0xcdbaff } else { MUTED })
     }
-    c.panel(fit_button(), 4.0, LILAC)
+    let motion = motion_button()
+    chrome(mut c,motion)
+    highlight(mut c,s,motion)
+    c.disc(pt(motion.x+14.0,28.0),3.2,if s.still { MUTED } else { LILAC },1.0)
+    c.label(s.font,pt(motion.x+26.0,19.0),if s.still { "Still   M" } else { "Motion   M" },16.0,TEXT)
+    c.panel(fit_button(), 0.0, if fit_button().contains(s.mouse) { 0xcdbaff } else { LILAC })
     centered(mut c, s, fit_button(), "Fit   F", 18.0, 0x160e28)
 }
 
@@ -68,13 +100,19 @@ priv fn controls(mut c: render.blood.Canvas, s: Board) {
     let percent = (s.view.zoom*100.0+0.5).to_u64()
     for i in 0..4u64 {
         let name = match i { 0 => "-", 1 => "$percent%", 2 => "+", _ => "Fit" }
+        highlight(mut c,s,zoom_button(i))
         centered(mut c, s, zoom_button(i), name, if i == 0 || i == 2 { 24.0 } else { 16.0 }, TEXT)
     }
     chrome(mut c, area(537.0, 659.0, 430.0, 42.0))
     for i in 0..5u64 {
         let name = match i { 0 => "Select", 1 => "Pan", 2 => "Connect", 3 => "Rename", _ => "Delete" }
         let active = if s.editing { i == 3 } else { s.tool == i && i <= 2 }
-        if active { c.panel(inset(tool_button(i), 4.0), 3.0, 0x382957) }
+        if active {
+            let slot = inset(tool_button(i), 4.0)
+            c.panel(slot, 0.0, 0x291e48)
+            c.panel(area(slot.x,slot.y+slot.h-2.0,slot.w,2.0),0.0,LILAC)
+        }
+        if i < 3 || s.selected != NONE { highlight(mut c,s,tool_button(i)) }
         let col = if i >= 3 && s.selected == NONE { 0x797688 } else if active { 0xd7c8ff } else { TEXT }
         centered(mut c, s, tool_button(i), name, 16.0, col)
     }
@@ -91,7 +129,9 @@ priv fn controls(mut c: render.blood.Canvas, s: Board) {
     for edge in s.wires {
         let a = map.screen(s.nodes[edge.a].pos)
         let b = map.screen(s.nodes[edge.b].pos)
-        c.stroke(a, b, 1.0, MUTED, 0.8)
+        let mid = a.plus(b).times(0.5)
+        c.elbow(a,pt(a.x,mid.y),mid,0.85,MUTED,0.5)
+        c.elbow(mid,pt(b.x,mid.y),b,0.85,MUTED,0.5)
     }
     for n in s.nodes {
         let p = map.screen(n.pos)
@@ -131,23 +171,28 @@ priv fn code_view(mut c: render.blood.Canvas, s: Board) {
     }
 }
 
-priv fn paint(mut c: render.blood.Canvas, s: Board) {
-    c.background(0x040407)
+priv fn paint(mut c: render.blood.Canvas, s: Board, endpoint: bool) {
+    c.background(0x000000)
     if s.code { code_view(mut c, s) }
     else {
-        let step = 24.0*s.view.zoom
+        let step = 20.0*s.view.zoom
         while step < 16.0 { step *= 2.0 }
         let start = s.view.offset
         let x = start.x - (start.x/step).floor()*step
         while x < 1280.0 {
             let y = start.y - (start.y/step).floor()*step
             while y < 720.0 {
-                c.disc(pt(x, y), 0.95, 0x252331, 0.82)
+                c.disc(pt(x, y), 0.84, 0x303043, 0.36)
                 y += step
             }
             x += step
         }
-        for edge in s.wires { draw_wire(mut c, s, edge) }
+        if s.on_board() { c.light(s.mouse, 286.0, 0x811dff, 0.121) }
+        for w in s.wires {
+            let edge = w
+            if endpoint { edge.light = edge.target }
+            draw_wire(mut c, s, edge)
+        }
         for i in 0..s.nodes.len() { if i != s.selected { draw_card(mut c, s, i) } }
         if s.selected < s.nodes.len() { draw_card(mut c, s, s.selected) }
         controls(mut c, s)

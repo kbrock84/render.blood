@@ -61,20 +61,9 @@ pub fn View2D.zoom_at(mut v: View2D, anchor: V2, zoom: f64) {
 // Trim each elbow by the shorter adjacent span, then round with a quadratic.
 pub fn Canvas.elbow(mut c: Canvas, a: V2, b: V2, d: V2,
     width: f64, col: u32, radius: f64 = 10.0) {
-    let ab = a.minus(b)
-    let db = d.minus(b)
-    let rad = (ab.norm().min(db.norm()) * 0.9).min(radius.max(0.0))
-    let start = b.plus(ab.limit(rad))
-    let end = b.plus(db.limit(rad))
-    c.stroke(a, start, width, col, 1.0)
-    let last = start
-    for i in 1..9u64 {
-        let t = i.to_f64() / 8.0
-        let next = start.times((1.0-t)*(1.0-t)).plus(b.times(2.0*t*(1.0-t))).plus(end.times(t*t))
-        c.stroke(last, next, width, col, 1.0)
-        last = next
-    }
-    c.stroke(end, d, width, col, 1.0)
+    let path = Path2D {}
+    path.bend(a, b, d, radius)
+    c.trace(path, width, col)
 }
 
 // Fill a triangular arrowhead with one coverage evaluation per pixel.

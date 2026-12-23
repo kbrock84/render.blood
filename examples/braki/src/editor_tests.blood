@@ -48,3 +48,44 @@ test "fitting and adding still work after deleting every node" {
     assert !s.key('5') && !s.key(13)
     assert s.nodes[0].kind == 4 && s.hit(center()) == 0
 }
+
+test "hover follows a node, fades unrelated wires and settles on exit" {
+    let s = pipeline()
+    let c = render.blood.Canvas.create(320,180,1280.0)
+    assert s.pointer_ui(pt(750.0,308.0),terminal.MOUSE_MOVE,0)
+    c.frame_ns = 1000000000
+    s.draw_ui(mut c)
+    assert s.hot == 2 && c.animate && s.wires[0].target == 0.12
+    c.frame_ns += 230000000
+    s.draw_ui(mut c)
+    assert s.wires[0].light > 0.55 && s.wires[0].light < 0.57
+    c.frame_ns += 240000000
+    s.draw_ui(mut c)
+    assert s.wires[0].light == 0.12 && s.wires[2].light == 1.0
+    c.frame_ns += 20000000
+    s.draw_ui(mut c)
+    assert c.animate && c.patch.w > 0.0
+    assert s.pointer_ui(pt(0.0,0.0),terminal.MOUSE_LEAVE,0)
+    s.draw_ui(mut c)
+    c.frame_ns += 470000000
+    s.draw_ui(mut c)
+    assert !c.animate && s.hot == NONE && s.wires[0].light == 1.0
+}
+
+test "wire hover, connection port, reduced motion and editing shortcuts" {
+    let s = pipeline()
+    let c = render.blood.Canvas.create(320,180,1280.0)
+    assert s.pointer_ui(pt(750.0,220.0),terminal.MOUSE_MOVE,0)
+    s.draw_ui(mut c)
+    assert s.hovered_wire == 2 && s.wires[1].target == 0.78
+    assert s.pointer_ui(pt(478.0,308.0),terminal.MOUSE_MOVE,0)
+    s.draw_ui(mut c)
+    assert s.pointer_ui(pt(569.0,308.0),terminal.MOUSE_PRESS,0)
+    assert s.tool == CONNECT && s.source == 1
+    assert !s.key_ui('m') && s.still
+    s.draw_ui(mut c)
+    assert !c.animate
+    assert !s.key_ui('r') && s.editing
+    assert !s.key_ui('m') && s.draft == "m"
+    assert !s.key_ui(13) && !s.key_ui('d') && s.nodes.len() == 6
+}

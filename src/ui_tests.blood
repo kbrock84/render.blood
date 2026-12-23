@@ -66,3 +66,48 @@ test "arrowheads clip and follow the connector direction" {
     assert c.rgb[(6*16+8)*3] == 255 && c.rgb[(6*16+13)*3] == 0
     assert c.rgb[(11*16+8)*3] == 0
 }
+
+test "a rounded path uses arc length for both picking and travel" {
+    let p = Path2D {}
+    assert !p.near(xy(0.0,0.0),1.0)
+    p.bend(xy(0.0,0.0),xy(50.0,0.0),xy(50.0,50.0),10.0)
+    assert p.length > 95.0 && p.length < 100.0
+    let half = p.at(p.length*0.5)
+    assert half.minus(xy(47.5,2.5)).norm() < 0.001
+    assert p.near(half,0.01) && !p.near(xy(50.0,0.0),1.0)
+    assert p.at(-1.0).x == 0.0 && p.at(120.0).y == 50.0
+}
+
+test "spot reflections travel from one end of the surface to the other" {
+    let c = Canvas.create(240,64,240.0)
+    let panel = rect(20.0,12.0,200.0,40.0)
+    let left = (32*240+44)*3+2
+    let right = (32*240+196)*3+2
+    c.glass(panel,Glass { tint: 0x7070ff, lamp: xy(20.0,32.0), power: 1.0 })
+    let l = c.rgb[left]
+    let r = c.rgb[right]
+    c.background(0)
+    c.glass(panel,Glass { tint: 0x7070ff, lamp: xy(220.0,32.0), power: 1.0 })
+    assert c.rgb[left] < l && c.rgb[right] > r
+}
+
+test "patches compare against the full base and retire both image layers" {
+    let c = Canvas.create(80,40,80.0)
+    let v = Viewport { left: 1, top: 2, cols: 8, rows: 4 }
+    let stream = PixelStream.create(111)
+    c.animate = true
+    stream.present(c,v)
+    assert stream.current == 111 && stream.overlay == 0
+    c.patch = rect(10.0,10.0,10.0,10.0)
+    let off = (10*80+10)*3
+    c.rgb[off] = 128
+    stream.present(c,v)
+    assert stream.pixels.len() == 400 && stream.pixels[0] == 128 && stream.pixels[3] == 255
+    assert stream.overlay == 113 && stream.current == 111
+    c.rgb[off] = 0
+    stream.present(c,v)
+    assert stream.pixels[3] == 0 && stream.overlay == 114
+    let cleanup = stream.erase()
+    assert cleanup == "\x1b_Ga=d,d=I,i=114,q=2\x1b\\\x1b_Ga=d,d=I,i=111,q=2\x1b\\"
+    assert stream.erase() == ""
+}

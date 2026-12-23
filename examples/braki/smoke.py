@@ -1,4 +1,5 @@
 """Run the built editor on a Linux PTY without a graphics terminal."""
+import argparse
 import base64
 import fcntl
 import os
@@ -45,15 +46,51 @@ def frame(keys=b"", size=(1280, 720)):
     return rgb
 
 
+def collect(seconds):
+    data = bytearray()
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
+            break
+        data.extend(os.read(master, 65536))
+    return data
+
+
+def animation():
+    # The decision node has five incident wires. Measure only after the
+    # fade completes. A PTY measures submitted frames, not screen refresh.
+    os.write(master, b"\x1b[<35;104;25M")
+    collect(0.85)
+    start = time.monotonic()
+    data = collect(1.0)
+    duration = time.monotonic() - start
+    count = data.count(b"_Ga=T,")
+    assert count >= 2, "no sustained wire animation"
+    patches = data.count(b"f=32,z=1,")
+    assert (patches > 0) == (not args.full)
+    print(f"2015x1131 decision hover: {count/duration:.1f} frames/s, "
+          f"{len(data)/duration/1e6:.2f} MB/s, {patches} patches")
+    os.write(master, b"m")
+    collect(0.45)
+    assert not collect(0.1), "motion toggle did not stop animation"
+
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--full", action="store_true", help="disable cropped overlays")
+args = parser.parse_args()
 master, slave = pty.openpty()
 resize(128, 36)
 saved = termios.tcgetattr(slave)
 with subprocess.Popen([Path(__file__).with_name("braki").resolve()],
                       stdin=slave, stdout=slave, stderr=slave,
-                      env=dict(os.environ, TERM="xterm-kitty", RENDER_CELL="")) as app:
+                      env=dict(os.environ, TERM="xterm-kitty", RENDER_CELL="",
+                               RENDER_FULL_FRAMES="1" if args.full else "0")) as app:
     try:
         initial = frame()
-        os.write(master, b"\x1b[<35;40;12M")
+        assert not collect(0.12), "redrew without input"
+        move = b"\x1b[<35;33;10M"
+        assert frame(move) != initial
+        os.write(master, move)
         assert not select.select([master], [], [], 0.25)[0], "idle motion redrew the editor"
         code = frame(b"t")
         assert code != initial and frame(b"t") == initial
@@ -75,6 +112,8 @@ with subprocess.Popen([Path(__file__).with_name("braki").resolve()],
         # The Canvas tab maps back to logical x=610, y=28 on this grid.
         canvas = frame(b"\x1b[<0;88;2M\x1b[<0;88;2m", (2015, 1131))
         assert canvas != native and frame(b"t", (2015, 1131)) == native
+        frame(b"t", (2015, 1131))
+        animation()
         os.write(master, b"q")
         receive(b"\x1b[?1049l")
         assert app.wait(timeout=3) == 0 and termios.tcgetattr(slave) == saved

@@ -25,6 +25,14 @@ Use the regular command when automatic detection works. A manual override stays 
 
 The workspace resolves `render.blood` from this checkout. Rebuild after changing the engine. The sample works in memory. Quitting discards edits. Code view describes the diagram and omits manual positions and executable workflow steps. The sample never invokes the Braki CLI.
 
+## Explore the lighting
+
+Move over **Ready to ship?** to follow its five connections. Lights travel along the rounded paths and the other wires fade over 460 ms. Move across the same block to see the reflected light shift. Hovering a single wire isolates that route. Press **M** or click **Motion** to hold the lighting still. The graph rests when there is no animation or input.
+
+The renderer draws the reflections and bloom procedurally. The local model is independent of Braki's workflow runner. The sample uses the same R and D edit shortcuts as the Blood CLI.
+
+If moving lights leave artifacts on a terminal with limited image layering, try `RENDER_FULL_FRAMES=1 ./braki`. This keeps the same effects and transmits a full image each time.
+
 ## Try an edit
 
 1. Click **Review code**, press Enter, type a new name and press Enter again.
@@ -36,9 +44,9 @@ The workspace resolves `render.blood` from this checkout. Rebuild after changing
 | --- | --- |
 | Select and move | Drag a block, or Tab to select and use the arrow keys |
 | Add | Choose a block or press 1–8, then click to place or press Enter for the canvas center |
-| Connect | C, then choose a target with the pointer or Tab and Enter |
-| Rename | Enter to replace the selected label, Backspace to correct, Enter to apply |
-| Delete | Delete, Backspace or X removes the selected block and attached links |
+| Connect | Click the + on a hovered block or press C, then choose a target with the pointer or Tab and Enter |
+| Rename | R or Enter to replace the selected label, Backspace to correct, Enter to apply |
+| Delete | Delete, Backspace, D or X removes the selected block and attached links |
 | Pan | Drag empty space, or H to pan anywhere and V to select |
 | Zoom | Wheel at the pointer, + or - at the center, or click the percentage for 100% |
 | Navigate | F to fit, click the minimap to recenter |
@@ -52,8 +60,12 @@ Labels support up to 24 printable ASCII characters. The editor excludes brackets
 - [Graph](src/graph.blood) owns the blocks, connections and camera.
 - [Input](src/input.blood) handles editing and hit testing.
 - [Drawing](src/drawing.blood) paints the glass cards, icons and routed wires.
+- [Routes](src/routes.blood) uses one path for drawing, hit testing and animated lights.
+- [Motion](src/motion.blood) handles hover transitions and caches stationary pixels.
 - [Editor](src/editor.blood) draws the workspace and generates the code view.
 
 Run `blood test` for the workspace tests. After building, `python3 smoke.py` checks the actual terminal stream, mouse input, idle behavior, resizing and terminal cleanup using only the Python standard library.
+
+Compare `python3 smoke.py` and `python3 smoke.py --full` after a release build. Both measure a one-second hover on the decision node after the transition, at 2015 × 1131. The numbers describe bytes and frames submitted through a Linux PTY. Display refresh and terminal composition are outside the measurement.
 
 The bundled ASCII outline set is derived from Lato Bold under the [SIL Open Font License](OFL.txt). To regenerate it, run `python3 atlas.py` with fontTools and Debian's `fonts-lato` installed. Neither is required to build or run the sample.

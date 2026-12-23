@@ -1,8 +1,42 @@
 namespace braki
 impl render.blood.UiScene for Board {
-    fn draw_ui(mut scene: Self, mut target: render.blood.Canvas) { paint(mut target, scene) }
-    fn key_ui(mut scene: Self, key: u32) -> bool { scene.key(key) }
-    fn pointer_ui(mut scene: Self, pos: render.blood.V2, kind: u8, button: u8) -> bool { scene.pointer(pos, kind, button) }
+    fn draw_ui(mut scene: Self, mut target: render.blood.Canvas) { present(mut scene, mut target) }
+    fn key_ui(mut scene: Self, key: u32) -> bool {
+        scene.dirty = true
+        scene.mouse = pt(-1000.0,-1000.0)
+        if key == 'm' && !scene.editing { scene.still = !scene.still; return false }
+        scene.key(key)
+    }
+    fn pointer_ui(mut scene: Self, pos: render.blood.V2, kind: u8, button: u8) -> bool {
+        if kind == terminal.MOUSE_MOVE && !scene.dragging {
+            if (scene.still || scene.code) && pos.y >= 56.0 && pos.x >= 220.0 {
+                if scene.mouse.x < 0.0 { return false }
+                scene.mouse = pt(-1000.0,-1000.0)
+                scene.dirty = true
+                return true
+            }
+            if scene.mouse.x == pos.x && scene.mouse.y == pos.y { return false }
+            scene.mouse = pos
+            scene.dirty = true
+            return true
+        }
+        let lit = scene.mouse.x >= 0.0
+        if kind == terminal.MOUSE_PRESS && button == 0 && scene.tool == SELECT &&
+            scene.hot < scene.nodes.len() && scene.port(scene.hot).minus(pos).norm() <= 12.0 {
+            scene.selected = scene.hot
+            scene.mode(CONNECT)
+            scene.dirty = true
+            scene.mouse = pt(-1000.0,-1000.0)
+            return true
+        }
+        let changed = scene.pointer(pos, kind, button)
+        if changed || kind == terminal.MOUSE_LEAVE {
+            scene.mouse = pt(-1000.0,-1000.0)
+            scene.dirty = true
+            return changed || lit
+        }
+        false
+    }
 }
 pub fn main() -> u8 needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } {
     let screen = render.blood.Canvas.create(1280, 720, 1280.0)
