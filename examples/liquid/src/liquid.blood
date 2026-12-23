@@ -160,6 +160,41 @@ priv fn links(s: Liquid, mut c: render.blood.Canvas) {
     }
 }
 
+priv fn material() -> render.blood.SurfaceLight {
+    render.blood.SurfaceLight {
+        dark: render.blood.pigment(0x190104), light: render.blood.pigment(0xed0611),
+        rim: render.blood.pigment(0xff1610), gloss: 1.05, relief: 7.8
+    }
+}
+
+// Each bead samples the particles and all earlier beads. Only those
+// single-pixel queries need to run on the CPU during GPU preparation.
+priv fn add_spray(mut scene: Liquid, mut target: render.blood.Canvas, queued: bool) {
+    for bead in scene.spray {
+        let amount = render.blood.unit_value((bead.lifetime - scene.elapsed) * 2.3)
+        let support = bead.radius * 2.22 * amount
+        if support * target.scale <= 0.9 { continue }
+        // A bead that falls into the body should merge without
+        // printing a tiny sphere on the face of the larger drop.
+        let x = render.blood.bound_index(bead.pos.x * target.scale, target.width - 1)
+        let y = render.blood.bound_index(bead.pos.y * target.scale, target.height - 1)
+        let density = if queued { target.prepared_density(x,y) } else { scene.field.values[y * target.width + x] }
+        let opacity = render.blood.unit_value(1.0 - 1.5 * density)
+        if opacity <= 0.0 { continue }
+        if queued { target.field_sample(bead.pos, support, opacity, bead.vel) }
+        else { scene.field.add(bead.pos, support, opacity, bead.vel) }
+    }
+}
+
+priv fn prepare_liquid(mut scene: Liquid, mut c: render.blood.Canvas) {
+    if scene.mesh { return }
+    c.prepare_field(0x090b11,0.38,material())
+    for p in scene.fluid.particles {
+        c.field_sample(p.pos,p.radius*3.35,1.0,p.vel)
+    }
+    add_spray(mut scene,mut c,true)
+}
+
 impl render.blood.Simulation for Liquid {
     fn advance(mut scene: Self, dt: f64) {
         scene.fluid.advance(dt)
@@ -168,30 +203,16 @@ impl render.blood.Simulation for Liquid {
     }
 
     fn draw(mut scene: Self, mut target: render.blood.Canvas) {
-        target.background(0x090b11)
+        if !target.compute.field_ready { target.background(0x090b11) }
         if scene.mesh {
             links(scene, mut target)
-        } else {
+        } else if !target.compute.field_ready {
             scene.field.clear()
             for p in scene.fluid.particles {
                 scene.field.add(p.pos, p.radius * 3.35, 1.0, p.vel)
             }
-            for bead in scene.spray {
-                let amount = render.blood.unit_value((bead.lifetime - scene.elapsed) * 2.3)
-                let support = bead.radius * 2.22 * amount
-                if support * target.scale <= 0.9 { continue }
-                // A bead that falls into the body should merge without
-                // printing a tiny sphere on the face of the larger drop.
-                let x = render.blood.bound_index(bead.pos.x * target.scale, target.width - 1)
-                let y = render.blood.bound_index(bead.pos.y * target.scale, target.height - 1)
-                let opacity = render.blood.unit_value(1.0 - 1.5 * scene.field.values[y * target.width + x])
-                if opacity > 0.0 { scene.field.add(bead.pos, support, opacity, bead.vel) }
-            }
-            let material = render.blood.SurfaceLight {
-                dark: render.blood.pigment(0x190104), light: render.blood.pigment(0xed0611),
-                rim: render.blood.pigment(0xff1610), gloss: 1.05, relief: 7.8
-            }
-            scene.field.shade(mut target, 0.38, material)
+            add_spray(mut scene,mut target,false)
+            scene.field.shade(mut target, 0.38, material())
         }
         if scene.slash > 0.0 { blade(scene, mut target) }
         if scene.show_cursor {

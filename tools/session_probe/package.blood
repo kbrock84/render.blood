@@ -1,0 +1,8 @@
+Package {
+    name: "session_probe"
+    entry: "session_probe.main"
+    ffi: .Some { value: Ffi {} }
+    deps: [
+        Dep { name: "render.blood", source: .Path { path: "../.." }, caps: [.Env, .Stdio, .Tty], allow_ffi: true }
+    ]
+}

@@ -6,7 +6,7 @@ A terminal version of the release pipeline from [braki.dev](https://braki.dev/).
 
 ## Run
 
-From the root of this checkout, use Blood 0.0.19 on Linux or WSL in a terminal that supports the Kitty graphics protocol. The 1280 × 720 logical layout scales to the terminal. A wide window gives the graph more room.
+From the root of this checkout, use Blood 0.0.20 on Linux or WSL in a terminal that supports the Kitty graphics protocol. The 1280 × 720 logical layout scales to the terminal. A wide window gives the graph more room.
 
 ```sh
 blood pkg fetch
@@ -14,6 +14,8 @@ cd examples/braki
 blood build --release -o braki
 ./braki
 ```
+
+Glass panels, reflections and bloom use the GPU when available. The demo falls back to the CPU automatically. Run `RENDER_GPU_DEBUG=1 ./braki` to see the selected device or `RENDER_BACKEND=cpu ./braki` to force CPU rendering.
 
 The editor draws text from outlines at the fitted pixel resolution. If WSL or a terminal bridge hides pixel dimensions, set the cell size in physical pixels (width × height). For a 13 × 29 cell, run
 

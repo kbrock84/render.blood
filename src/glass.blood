@@ -49,10 +49,9 @@ priv fn reflection(u: f64, v: f64) -> f64 {
     unit_value((t-0.8)/0.17)*0.072
 }
 
-// Cool overhead light, a diagonal window and a split specular rim. Bloom
-// is evaluated from distance to the silhouette, without a blur framebuffer.
-pub fn Canvas.glass(mut c: Canvas, r: Rect, style: Glass) {
-    if r.w <= 0.0 || r.h <= 0.0 || style.zoom <= 0.0 { return }
+priv struct GlassParams { tint: Pigment, focus: f64, bloom: f64, center: V2, source: V2, blur: f64, rim: f64, pad: f64 }
+
+priv fn glass_params(r: Rect, style: Glass, scale: f64) -> GlassParams {
     let tint = pigment(style.tint)
     let focus = unit_value(style.focus)
     let z = style.zoom
@@ -64,7 +63,17 @@ pub fn Canvas.glass(mut c: Canvas, r: Rect, style: Glass) {
     let source = center.plus(style.lamp.minus(center).times(0.76))
     let blur = (4.0+3.5*focus+2.5*bloom)*z
     let rim = (0.83+0.25*focus)*z
-    let pad = 3.0*blur + 1.0/c.scale
+    let pad = 3.0*blur + 1.0/scale
+    GlassParams { tint, focus, bloom, center, source, blur, rim, pad }
+}
+
+// Cool overhead light, a diagonal window and a split specular rim. Bloom
+// is evaluated from distance to the silhouette, without a blur framebuffer.
+pub fn Canvas.glass(mut c: Canvas, r: Rect, style: Glass) {
+    if r.w <= 0.0 || r.h <= 0.0 || style.zoom <= 0.0 { return }
+    if prepared_glass(mut c,r,style) { return }
+    let z = style.zoom
+    let GlassParams { tint, focus, bloom, center, source, blur, rim, pad } = glass_params(r,style,c.scale)
     let from = bound_index((r.x-pad)*c.scale, c.width)
     let stop = bound_index((r.x+r.w+pad)*c.scale+1.0, c.width)
     let body = pigment(0x05060b).mix(tint, 0.061+0.077*bloom+0.052*focus)

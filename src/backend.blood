@@ -1,0 +1,197 @@
+namespace render.blood
+
+priv service Backend {
+    fn start(mut d: Device);
+    fn execute(mut d: Device, mut c: Canvas);
+    fn finish(d: Device);
+}
+priv layer Software: Backend {
+    fn start(mut d: Device) {}
+    fn execute(mut d: Device, mut c: Canvas) {}
+    fn finish(d: Device) {}
+}
+priv layer Hardware: Backend needs { Gpu, std.sys.Env, std.sys.Stdio } {
+    fn start(mut d: Device) { open_device(mut d) }
+    fn execute(mut d: Device, mut c: Canvas) { submit(mut d,mut c) }
+    fn finish(d: Device) { finish_device(d) }
+}
+
+priv fn skip_prepare<T>(mut s: T, mut c: Canvas) {}
+
+priv struct Tile {
+    r: Rect
+    style: Glass
+    scale: f64
+    crop: Region
+}
+
+@derive(Copy)
+priv struct Region {
+    x: u64
+    y: u64
+    w: u64
+    h: u64
+    offset: u64
+}
+
+pub struct ComputeBatch {
+    enabled: bool = false
+    field_ready: bool = false
+    priv samples: Vec<f64> = []
+    priv panels: Vec<f64> = []
+    priv tiles: Vec<Tile> = []
+    priv area: u64 = 0
+    priv rgba: Vec<u8> = []
+    priv ready: bool = false
+}
+
+// Return the same frame to the ordinary CPU draw callback on any device
+// error. Do not keep retrying a failed device on every animation tick.
+priv fn submit(mut d: Device, mut c: Canvas) needs { Gpu } {
+    if !d.acquired || !c.compute.enabled { return }
+    let samples = c.compute.samples.view_of()
+    if supported_field(samples,c.width,c.height) {
+        if !draw_field(mut d,samples,c.width,c.height,mut c.rgb.items.slice_mut(0,c.rgb.len())) {
+            fail_device(mut d,mut c.compute)
+            return
+        }
+        c.compute.field_ready = true
+        d.fields += 1
+    }
+    c.compute.samples.clear()
+    if c.compute.area > 0 && supported(c.compute.panels.view_of()) {
+        if !draw_glass(mut d,mut c.compute) {
+            fail_device(mut d,mut c.compute)
+            return
+        }
+        c.compute.ready = true
+        d.batches += 1
+    }
+    c.compute.panels.clear()
+    c.compute.area = 0
+}
+
+// The field header consists of five vec4 uniforms. Samples follow as
+// pixel-space shape, axis and weight, shared with the CPU kernel.
+priv fn append_color(mut values: Vec<f64>, p: Pigment) {
+    values.push(p.r)
+    values.push(p.g)
+    values.push(p.b)
+    values.push(0.0)
+}
+
+/// Prepare one full-canvas field. In draw, use the CPU path unless
+/// canvas.compute.field_ready is true. Overlay primitives can follow either path.
+pub fn Canvas.prepare_field(mut c: Canvas, background: u32, threshold: f64, light: SurfaceLight) {
+    c.compute.samples.clear()
+    c.compute.samples.push(c.scale)
+    c.compute.samples.push(threshold)
+    c.compute.samples.push(light.gloss)
+    c.compute.samples.push(light.relief)
+    append_color(mut c.compute.samples,pigment(background))
+    append_color(mut c.compute.samples,light.dark)
+    append_color(mut c.compute.samples,light.light)
+    append_color(mut c.compute.samples,light.rim)
+}
+
+pub fn Canvas.field_sample(mut c: Canvas, center: V2, support: f64, weight: f64, velocity: V2 = V2 { x: 0.0, y: 0.0 }) {
+    // Retain one overflow sample so the whole field falls back, never a truncated render.
+    if support <= 0.0 || c.compute.samples.len() < FIELD_HEADER ||
+        c.compute.samples.len() > FIELD_HEADER+MAX_SAMPLES*SAMPLE_WIDTH { return }
+    let r = support*c.scale
+    let k = kernel(r,velocity)
+    for v in [center.x*c.scale,center.y*c.scale,r,k.span,
+              k.axis.x,k.axis.y,k.across,k.along,weight] {
+        c.compute.samples.push(v)
+    }
+}
+
+/// Sample the queued field at one pixel without waiting for a GPU readback.
+/// Useful when later particles depend on the density of earlier ones.
+pub fn Canvas.prepared_density(c: Canvas, x: u64, y: u64) -> f64 {
+    let data = c.compute.samples.view_of()
+    let density = 0.0
+    let i = FIELD_HEADER
+    while i+SAMPLE_WIDTH <= data.len() {
+        let dx = x.to_f64()+0.5-data[i]
+        let dy = y.to_f64()+0.5-data[i+1]
+        let r = data[i+2]
+        if dx.abs() <= data[i+3] && dy.abs() <= data[i+3] {
+            let s = dx*data[i+4]+dy*data[i+5]
+            let v = 1.0-((dx*dx+dy*dy)*data[i+6]+s*s*data[i+7])*(1.0/(r*r))
+            if v > 0.0 { density += data[i+8]*v*v*v }
+        }
+        i += SAMPLE_WIDTH
+    }
+    density
+}
+
+/// Batch glass tiles for one readback. The normal glass call composites
+/// them in painter order, so wires, text and overlapping cards remain correct.
+pub fn Canvas.prepare_glass(mut c: Canvas, r: Rect, style: Glass) {
+    if r.w <= 0.0 || r.h <= 0.0 || style.zoom <= 0.0 { return }
+    if c.compute.area == 0 {
+        c.compute.tiles.clear()
+        c.compute.ready = false
+    }
+    let params = glass_params(r,style,c.scale)
+    let x = bound_index((r.x-params.pad)*c.scale,c.width)
+    let y = bound_index((r.y-params.pad)*c.scale,c.height)
+    let right = bound_index((r.x+r.w+params.pad)*c.scale+1.0,c.width)
+    let bottom = bound_index((r.y+r.h+params.pad)*c.scale+1.0,c.height)
+    if right <= x || bottom <= y || c.compute.tiles.len() >= 128 { return }
+    let w = right-x
+    let h = bottom-y
+    if w > 8192 || h > 8192 || c.compute.area+w*h > MAX_PIXELS { return }
+    let crop = Region { x, y, w, h, offset: c.compute.area*4 }
+    c.compute.tiles.push(Tile { r, style, scale: c.scale, crop })
+    c.compute.area += w*h
+    for value in [x.to_f64(),y.to_f64(),w.to_f64(),h.to_f64(),
+        r.x,r.y,r.w,r.h,params.tint.r,params.tint.g,params.tint.b,params.focus,
+        params.source.x,params.source.y,params.bloom,params.blur,
+        c.scale,style.zoom,params.rim,0.0] {
+        c.compute.panels.push(value)
+    }
+}
+
+priv fn composite_tile(mut c: Canvas, tile: Region) {
+    let i = tile.offset
+    for y in tile.y..(tile.y+tile.h) {
+        let dst = (y*c.width+tile.x)*3
+        for x in tile.x..(tile.x+tile.w) {
+            let a = c.compute.rgba[i+3]
+            if a == 255 {
+                c.rgb[dst] = c.compute.rgba[i]
+                c.rgb[dst+1] = c.compute.rgba[i+1]
+                c.rgb[dst+2] = c.compute.rgba[i+2]
+            } else if a > 0 {
+                let p = Pigment { r: c.compute.rgba[i].to_f64(), g: c.compute.rgba[i+1].to_f64(), b: c.compute.rgba[i+2].to_f64() }
+                c.pixel(x,y,p,a.to_f64()/255.0)
+            }
+            dst += 3
+            i += 4
+        }
+    }
+}
+
+priv fn prepared_glass(mut c: Canvas, r: Rect, style: Glass) -> bool {
+    if !c.compute.ready { return false }
+    // A cached animation can paint its destination on the next frame.
+    // Match all inputs before reusing the most recent batch.
+    for i in 0..c.compute.tiles.len() {
+        let crop = c.compute.tiles[i].crop
+        if crop.x+crop.w <= c.width && crop.y+crop.h <= c.height &&
+           matches_tile(c.compute.tiles[i],r,style,c.scale) {
+            composite_tile(mut c,crop)
+            return true
+        }
+    }
+    false
+}
+
+priv fn matches_tile(t: Tile, r: Rect, style: Glass, scale: f64) -> bool {
+    let s = t.style
+    t.scale == scale && t.r.x == r.x && t.r.y == r.y && t.r.w == r.w && t.r.h == r.h &&
+        s.tint == style.tint && s.focus == style.focus && s.power == style.power &&
+        s.lamp.x == style.lamp.x && s.lamp.y == style.lamp.y && s.zoom == style.zoom
+}

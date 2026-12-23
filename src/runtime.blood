@@ -28,7 +28,9 @@ priv fn format_hud(status: Status, w: u64, h: u64, paused: bool) -> str {
 // frames. No repeated writes while paused or when the viewport is too small.
 pub fn run_graphics<T: GraphicScene>(mut scene: T, mut c: Canvas)
     needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    drive(mut scene, mut c, false, draw_frame<T>, graphics_event<T>, simulate<T>, hud<T>)?
+    provide { Software } {
+        drive(mut scene, mut c, false, skip_prepare<T>, draw_frame<T>, graphics_event<T>, simulate<T>, hud<T>)?
+    }
 }
 
 priv fn draw_frame<T: GraphicScene>(mut s: T, mut c: Canvas) { s.draw_scene(mut c) }
@@ -49,9 +51,13 @@ priv fn dispatch<T>(mut scene: T, event: fn(mut T, move Input) -> Action, move i
 }
 
 priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
-    draw: fn(mut T, mut Canvas), event: fn(mut T, move Input) -> Action,
+    prepare: fn(mut T, mut Canvas), draw: fn(mut T, mut Canvas), event: fn(mut T, move Input) -> Action,
     tick: fn(mut T, mut u64, u64), header: fn(T, u64, u64, bool) -> str)
-    needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    needs { Backend, std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let device = Device {}
+    Backend.start(mut device)
+    defer { Backend.finish(device) }
+    c.compute.enabled = device.acquired
     let fd = std.os.from_raw(0i32)
     defer { let _ = std.os.into_raw(move fd) }
     let saved = std.sys.Tty.raw_mode(fd)?
@@ -99,6 +105,7 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
         if changed || measured {
             measured = false
             resized = true
+            c.compute.ready = false
             let remove = stream.erase()
             std.sys.Stdio.write_out("$remove$CLEAR_STAGE")?
             old_w = w
@@ -131,6 +138,11 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
             c.frame_ns = now
             c.animate = false
             c.patch = rect(0.0,0.0,0.0,0.0)
+            c.compute.field_ready = false
+            if device.acquired && c.compute.enabled {
+                prepare(mut scene, mut c)
+                Backend.execute(mut device,mut c)
+            }
             draw(mut scene, mut c)
             if patches { stream.present(c, v) }
             else { stream.encode(c, v) }

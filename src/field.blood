@@ -31,6 +31,19 @@ pub fn Field.clear(mut f: Field) {
     for sample in mut f.bulk { sample = 0.0 }
 }
 
+@derive(Copy)
+priv struct Kernel { axis: V2, span: f64, across: f64, along: f64 }
+
+priv fn kernel(r: f64, velocity: V2) -> Kernel {
+    let speed = velocity.norm()
+    let axis = velocity.times(1.0 / speed.max(0.00001))
+    let stretch = 1.0 + unit_value((speed - 55.0) / 655.0) * 0.74
+    let span = r * stretch
+    let across = stretch * stretch
+    let along = 1.0 / across - across
+    Kernel { axis, span, across, along }
+}
+
 // Stretch the surface along the flow while preserving projected area.
 // A wider, quarter-resolution kernel supplies the bulk shape. This lets
 // several particles share one curved reflection as their surfaces meet.
@@ -39,12 +52,7 @@ pub fn Field.add(mut f: Field, center: V2, support: f64, weight: f64, velocity: 
     let a = center.times(f.scale)
     let r = support * f.scale
     let inv = 1.0 / (r * r)
-    let speed = velocity.norm()
-    let axis = velocity.times(1.0 / speed.max(0.00001))
-    let stretch = 1.0 + unit_value((speed - 55.0) / 655.0) * 0.74
-    let span = r * stretch
-    let across = stretch * stretch
-    let along = 1.0 / across - across
+    let Kernel { axis, span, across, along } = kernel(r,velocity)
     let x0 = bound_index(a.x - span, f.width)
     let x1 = bound_index(a.x + span + 1.0, f.width)
     for y in bound_index(a.y - span, f.height)..bound_index(a.y + span + 1.0, f.height) {

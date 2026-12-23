@@ -1,6 +1,6 @@
 # render.blood
 
-A real-time CPU renderer for interactive terminal applications written in Blood. Draw to an RGB canvas, shade a scalar field, or rasterize 3D triangles. The runtime handles keyboard and mouse events, resizing and frame delivery through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).
+A real-time renderer for interactive terminal applications written in Blood, with optional GPU acceleration and a CPU fallback. Draw to an RGB canvas, shade a scalar field, or rasterize 3D triangles. The runtime handles keyboard and mouse events, resizing and frame delivery through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).
 
 ## Examples
 
@@ -29,9 +29,28 @@ Every example uses the renderer in this checkout. Run `blood pkg fetch` once at 
 
 When adding an example, register its directory in [workspace.blood](workspace.blood) and use `source: .Path { path: "../.." }` for `render.blood`, as in [the liquid manifest](examples/liquid/package.blood). All examples share the workspace toolchain and root lockfile.
 
+## GPU acceleration
+
+Liquid and Braki automatically try an offscreen OpenGL 4.3 compute context through EGL on Linux and WSL. Liquid accelerates density, surface normals and lighting, including spray after a cut. Braki batches the visible glass panels, reflections, rims and bloom into one readback. Physics, text, wire animation, compositing and Kitty transmission still run on the CPU.
+
+[Blood](src/driver.blood) selects the backend, sizes buffers, prepares uniforms, schedules compute passes and handles fallback. The [native bridge](gpu/backend.c) loads EGL and OpenGL at runtime and keeps driver handles and mapped pointers private. The host application needs no `std.Unsafe` grant.
+
+If the calling thread already has a current EGL context, the renderer leaves it bound and uses the CPU. Missing drivers, software rasterizers and shader failures also select the CPU. A failed dispatch or readback immediately releases the private context and buffers. The app repaints the affected work on the CPU and stays there for the session. Both backends require a Kitty graphics terminal to display frames.
+
+The terminal host owns each GPU session, so replacing the canvas or disabling compute in a callback still releases the private context at exit. On Linux the EGL loader stays resident for the lifetime of the process so later sessions reuse the shared display. If another client takes over the thread, shutdown preserves its context and selected graphics API.
+
+From the repository root after building, try
+
+```sh
+RENDER_GPU_DEBUG=1 ./examples/liquid/liquid
+RENDER_BACKEND=cpu ./examples/braki/braki
+```
+
+Both settings work with either example. Debug mode prints the selected device to stderr at startup and counts completed GPU batches at exit. On WSL with Mesa D3D12, you can select an adapter by name, for example `MESA_D3D12_DEFAULT_ADAPTER_NAME=5500`.
+
 ## Install
 
-Tested on Linux under WSL with Blood 0.0.19. For an interactive application, add these fields to the root `Package` in `package.blood`. Merge the grant into any existing list and keep any existing FFI declaration. The host uses `std.os.Libc`, and Blood requires a separate grant for the transitive `terminal` dependency.
+Tested on Linux under WSL with Blood 0.0.20. For an interactive application, add these fields to the root `Package` in `package.blood`. Merge the grant into any existing list and keep any existing FFI declaration. The host uses `std.os.Libc`, and Blood requires a separate grant for the transitive `terminal` dependency.
 
 ```blood
 ffi: .Some { value: Ffi {} }
@@ -87,8 +106,8 @@ Choose a host according to how your scene changes.
 
 | Use case | Implement | Start | Behavior |
 | --- | --- | --- | --- |
-| [Editor](examples/braki/src/main.blood) | `Application` | `app.run(mut editor)` | Fits logical coordinates to terminal pixels. Sleeps between redraws. |
-| [Simulation](examples/liquid/src/liquid.blood) | `Simulation` | `app.play(mut liquid)` | Fixed raster, 120 updates and up to 30 presentations per second. |
+| [Editor](examples/braki/src/main.blood) | `Application` | `app.run_auto(mut editor, prepare_cards)` | Fits logical coordinates to terminal pixels. Sleeps between redraws. |
+| [Simulation](examples/liquid/src/liquid.blood) | `Simulation` | `app.play_auto(mut liquid, prepare_liquid)` | Fixed raster, 120 updates and up to 30 presentations per second. |
 
 Both hosts call `draw` and `event`. Simulation adds `advance(dt)` with seconds per step and `status(compact)` returning `Status { title, controls, details }`. Use trusted status strings because the host writes them to the terminal. The simulation host reserves P for pause and Q or Escape for quit. Both hosts reserve Ctrl-C.
 
@@ -164,6 +183,25 @@ For multiple regions, `canvas.damage(rect)` extends the current patch. Include b
 The [UI drawing helpers](src/widgets.blood) use logical canvas coordinates. Reuse a `Rect` for `panel` and `contains`, draw connections with `elbow` and `arrowhead`, and use `View2D.screen` and `View2D.world` to map drawing and input through the same positive zoom and offset. `zoom_at` keeps a point fixed during zoom.
 
 `run_ui` keeps your canvas's logical dimensions and resizes its RGB buffer to the fitted terminal viewport, up to about 8.3 megapixels. Rebuild any pixel-sized caches when the raster changes. The runtime uses terminal pixel dimensions, then asks for cell or text-area dimensions if the PTY omits them. With no report it assumes cells twice as tall as wide and uses a double-density raster. Set `RENDER_CELL=13x29` to override detection for a 13-pixel-wide, 29-pixel-tall cell. `run_graphics` retains the fixed raster for animations.
+
+## Accelerating a scene
+
+`App.run` and `App.play` keep their CPU behavior. For automatic device selection, supply a preparation callback inside the native service scope, as in [Braki](examples/braki/src/main.blood).
+
+```blood
+provide { render.blood.Gpu } {
+    app.run_auto(mut board, prepare_cards) ?? return 1
+}
+```
+
+The runtime calls `prepare(mut scene, mut canvas)` before drawing while acceleration is available. Keep a complete CPU draw path for unsupported work and failed devices.
+
+- **Glass** — Queue each panel with `canvas.prepare_glass(rect, style)`. Call `canvas.glass(rect, style)` in the normal painting order. It composites a matching prepared tile or draws the panel on the CPU. The batch holds up to 128 tiles.
+- **Fields** — Use `app.play_auto` and queue a background, threshold and material with `canvas.prepare_field`. Add up to 256 particles with `canvas.field_sample`. If `canvas.compute.field_ready` is false, draw the original field on the CPU. Draw overlays in either case. See [Liquid](examples/liquid/src/liquid.blood).
+
+The field and the glass batch each have an 8,294,400 pixel budget. Larger fields and excess panels use the CPU. The shader sources are embedded so installed apps can run from any directory. After editing `gpu/*.glsl`, run `python3 tools/shaders.py` and commit the regenerated header.
+
+After building both examples on Linux or WSL, run `python3 tools/check_backend.py` to compare decoded Kitty frames with forced CPU rendering and automatic fallback. Add `--require-gpu` to require successful hardware submissions for both examples. Run `python3 tools/test_backend.py -v` to test EGL coexistence, repeated sessions and GPU verification under optimized Python. The [session probe](tools/session_probe/src/main.blood) opens eight sessions in one process and the test checks thread and file descriptor counts after warmup. The EGL coexistence test uses a C compiler and skips if a surfaceless OpenGL 4.3 context is unavailable.
 
 ## Check the library and examples
 
