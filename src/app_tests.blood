@@ -92,3 +92,23 @@ test "text uses Unicode scalars, wraps at word boundaries and clips to the box" 
     }
     assert first && second
 }
+
+@derive(Copy)
+priv struct OldEditor { x: f64 = 0.0 }
+impl UiScene for OldEditor {
+    fn draw_ui(mut scene: Self, mut target: Canvas) {}
+    fn key_ui(mut scene: Self, key: u32) -> bool { key == 'q' }
+    fn pointer_ui(mut scene: Self, pos: V2, kind: u8, button: u8) -> bool {
+        scene.x = pos.x
+        kind == terminal.MOUSE_PRESS && button == 0
+    }
+}
+
+test "original UI callbacks retain their distinct boolean conventions" {
+    let s = OldEditor {}
+    assert ui_event(mut s, .Key { code: 'q', mods: 0, repeated: false }) is .Quit
+    assert ui_event(mut s, .Key { code: 'x', mods: 0, repeated: false }) is .Redraw
+    assert ui_event(mut s, .Pointer { pos: xy(33.0,4.0), kind: terminal.MOUSE_PRESS, button: 0, mods: 0 }) is .Redraw
+    assert s.x == 33.0
+    assert ui_event(mut s, .Pointer { pos: xy(3.0,4.0), kind: terminal.MOUSE_RELEASE, button: 0, mods: 0 }) is .Ignore
+}

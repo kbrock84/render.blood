@@ -58,9 +58,8 @@ priv fn present(mut s: Board, mut c: render.blood.Canvas) {
     }
     c.animate = moving
     let ease = if fading && !s.still && !s.code && !s.dragging { c.tween(s.since, 460) } else { 1.0 }
-    for i in 0..s.wires.len() {
-        let w = s.wires[i]
-        s.wires[i].light = if ease >= 1.0 { w.target } else { w.before+(w.target-w.before)*ease }
+    for w in mut s.wires {
+        w.light = if ease >= 1.0 { w.target } else { w.before+(w.target-w.before)*ease }
     }
     c.cached(s, paint, s.dirty, ease)
     if moving {
