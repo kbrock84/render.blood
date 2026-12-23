@@ -54,6 +54,8 @@ priv fn Board.point(mut scene: Board, pos: render.blood.V2, kind: render.blood.P
 pub fn main() -> u8 needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } {
     let app = render.blood.App { width: 1280, height: 720 }
     let board = pipeline()
-    app.run(mut board) ?? return 1
+    provide { render.blood.Gpu } {
+        app.run_auto(mut board, prepare_cards) ?? return 1
+    }
     0
 }

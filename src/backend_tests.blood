@@ -1,0 +1,47 @@
+namespace render.blood
+
+priv fn test_material() -> SurfaceLight {
+    SurfaceLight { dark: pigment(0x230105), light: pigment(0xea1921),
+        rim: pigment(0xff3a19), gloss: 0.8, relief: 6.0 }
+}
+
+test "queued spray samples match the accumulated scaled field" {
+    let c = Canvas.create(97,63,48.5)
+    let f = Field.create(c)
+    c.prepare_field(0x010204,0.41,test_material())
+    for p in [xy(8.1,8.0),xy(12.5,10.0),xy(14.7,12.5)] {
+        let v = xy(615.0,123.0)
+        c.field_sample(p,10.0,0.67,v)
+        f.add(p,10.0,0.67,v)
+        for y in 0..c.height {
+            for x in 0..c.width {
+                assert (c.prepared_density(x,y)-f.values[y*c.width+x]).abs() < 0.0000001
+            }
+        }
+    }
+}
+
+test "oversized fields use CPU for one frame and clear the queue" {
+    let c = Canvas.create(32,32,32.0)
+    c.compute.enabled = true
+    c.prepare_field(0x010204,0.41,test_material())
+    for i in 0..270u64 { c.field_sample(xy(i.to_f64(),16.0),3.0,1.0) }
+    provide { Gpu } { submit(mut c) }
+    assert c.compute.enabled && !c.compute.field_ready && c.compute.samples.is_empty()
+}
+
+test "loss of a device invalidates tiles and allows immediate CPU painting" {
+    let c = Canvas.create(64,48,64.0)
+    let r = rect(-2.0,4.0,25.0,20.0)
+    let style = Glass { tint: 0xf52030, focus: 1.0 }
+    c.compute.enabled = true
+    c.prepare_glass(r,style)
+    assert c.compute.area > 0 && c.compute.tiles[0].crop.x == 0
+    provide { Gpu } {
+        Gpu.stop()
+        submit(mut c)
+    }
+    assert !c.compute.enabled && !c.compute.ready && c.compute.area == 0
+    c.glass(r,style)
+    assert c.rgb[3*(10*64+8)] > 0
+}

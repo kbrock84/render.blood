@@ -70,6 +70,20 @@ priv fn icon(mut c: render.blood.Canvas, p: render.blood.V2, z: f64, k: u64) {
     }
 }
 
+priv fn card_style(s: Board, i: u64) -> render.blood.Glass {
+    let focus = if i == s.selected || i == s.source { 1.0 } else if s.hot == i { 0.62 } else { 0.0 }
+    render.blood.Glass { tint: accent(s.nodes[i].kind), focus,
+        power: if s.on_board() { 1.0 } else { 0.0 }, lamp: s.mouse, zoom: s.view.zoom }
+}
+
+// The stationary layer is reused for the entire animation. Only a new
+// layout or input state needs new glass. Draw still controls stacking order.
+priv fn prepare_cards(mut s: Board, mut c: render.blood.Canvas) {
+    if !s.dirty || s.code { return }
+    focus_at_pointer(mut s,c.frame_ns)
+    for i in 0..s.nodes.len() { c.prepare_glass(s.card(i),card_style(s,i)) }
+}
+
 priv fn draw_card(mut c: render.blood.Canvas, s: Board, i: u64) {
     let r = s.card(i)
     let z = s.view.zoom
@@ -77,9 +91,7 @@ priv fn draw_card(mut c: render.blood.Canvas, s: Board, i: u64) {
     let col = accent(n.kind)
     let active = i == s.selected || i == s.source
     let hovered = s.hot == i
-    let lamp = if s.on_board() { 1.0 } else { 0.0 }
-    let focus = if active { 1.0 } else if hovered { 0.62 } else { 0.0 }
-    c.glass(r, render.blood.Glass { tint: col, focus, power: lamp, lamp: s.mouse, zoom: z })
+    c.glass(r,card_style(s,i))
     let mid = r.y + r.h*0.5
     icon(mut c, pt(r.x + 23.0*z, mid), z*0.97, n.kind)
     let name = if s.editing && i == s.selected { s.draft.clone() } else { n.label.clone() }

@@ -19,5 +19,7 @@ priv fn no_hud<T>(scene: T, w: u64, h: u64, paused: bool) -> str { "" }
 
 pub fn run_ui<T: UiScene>(mut scene: T, mut c: Canvas)
     needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    drive(mut scene, mut c, true, draw_ui_frame<T>, ui_event<T>, idle<T>, no_hud<T>)?
+    provide { Software } {
+        drive(mut scene, mut c, true, skip_prepare<T>, draw_ui_frame<T>, ui_event<T>, idle<T>, no_hud<T>)?
+    }
 }

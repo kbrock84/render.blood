@@ -48,7 +48,8 @@ priv fn focus_at_pointer(mut s: Board, now: u64) {
 }
 
 priv fn present(mut s: Board, mut c: render.blood.Canvas) {
-    if s.dirty { focus_at_pointer(mut s, c.frame_ns) }
+    // GPU batches resolve focus before computing the card lighting.
+    if s.dirty && (s.code || !c.compute.enabled) { focus_at_pointer(mut s, c.frame_ns) }
     let elapsed = (c.frame_ns-s.since).to_f64()/1000000000.0
     let fading = false
     let moving = false

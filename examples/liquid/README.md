@@ -13,6 +13,8 @@ blood build --release -o liquid
 ./liquid
 ```
 
+The surface and spray use GPU compute when available. The demo falls back to the CPU automatically. Run `RENDER_GPU_DEBUG=1 ./liquid` to see the selected device or `RENDER_BACKEND=cpu ./liquid` to force CPU rendering.
+
 | Input | Action |
 | --- | --- |
 | Left drag | Pull and throw nearby drops |
@@ -28,6 +30,6 @@ blood build --release -o liquid
 
 ## How it works
 
-[main.blood](src/main.blood) uses `App.play` with a fixed 768 × 384 raster. [physics.blood](src/physics.blood) updates 100 particles using pressure, cohesion and viscosity. [liquid.blood](src/liquid.blood) implements `Simulation`, handles input and shades the particles as a continuous surface.
+[main.blood](src/main.blood) uses `App.play_auto` with a fixed 768 × 384 raster. [physics.blood](src/physics.blood) updates 100 particles using pressure, cohesion and viscosity. [liquid.blood](src/liquid.blood) implements `Simulation`, handles input and shades the particles as a continuous surface.
 
 This example builds against the renderer in this checkout. Rebuild after editing the engine. Run `blood test` from the repository root to check both examples and the renderer without a graphics terminal.
