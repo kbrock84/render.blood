@@ -4,8 +4,26 @@ A real-time CPU renderer for interactive terminal applications written in Blood.
 
 ## Examples
 
-- [Braki graph editor](examples/braki) lets you move and connect blocks, rename them, and inspect the generated diagram.
-- Try the [interactive liquid demo](examples/liquid). Drag the floating drops, press `x` to slice through them, or press `m` to see the particles behind the surface.
+### [Interactive liquid](examples/liquid)
+
+Drag to stretch and throw the drops. Press `x` to slice through them or `m` to see the particle simulation underneath.
+
+[![A slash splits the floating liquid into smaller drops and sends out a spray](docs/media/liquid.webp)](examples/liquid)
+
+### [Braki graph editor](examples/braki)
+
+Hover over a block to light up its connections. Drag a block to reroute the wires, or switch to Code to inspect the diagram.
+
+[![Connected blocks light up as the pointer moves, then the Run tests block moves with its wires](docs/media/braki.webp)](examples/braki)
+
+### Running the examples
+
+From the repository root in a Kitty-compatible terminal, run either command on Linux or WSL.
+
+```sh
+blood pkg fetch && (cd examples/liquid && blood build --release -o liquid && ./liquid)
+blood pkg fetch && (cd examples/braki && blood build --release -o braki && ./braki)
+```
 
 Every example uses the renderer in this checkout. Run `blood pkg fetch` once at the repository root, then rebuild the example after pulling or editing the library.
 
