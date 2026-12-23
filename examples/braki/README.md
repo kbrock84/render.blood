@@ -6,7 +6,7 @@ A terminal version of the release pipeline from [braki.dev](https://braki.dev/).
 
 ## Run
 
-From the root of this checkout, use Blood 0.0.20 on Linux or WSL in a terminal that supports the Kitty graphics protocol. The 1280 × 720 logical layout scales to the terminal. A wide window gives the graph more room.
+From the root of this checkout, use Blood 0.0.20 on Linux or WSL. For readable labels, use Kitty graphics or SIXEL. The ANSI fallback shows a low-resolution preview. See [terminal output](../../README.md#terminal-output) for overrides. The 1280 × 720 logical layout scales to the terminal. A wide window gives the graph more room.
 
 ```sh
 blood pkg fetch
@@ -22,6 +22,8 @@ The editor draws text from outlines at the fitted pixel resolution. If WSL or a 
 ```sh
 RENDER_CELL=13x29 ./braki
 ```
+
+Windows Terminal reports a virtual SIXEL grid. For stretched graphics there, use `RENDER_DISPLAY_CELL` with your physical cell size and leave `RENDER_CELL` unset. See [terminal output](../../README.md#terminal-output) for a measurement example.
 
 Use the regular command when automatic detection works. A manual override stays fixed if you change the terminal font size.
 

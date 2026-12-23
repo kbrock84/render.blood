@@ -1,0 +1,175 @@
+namespace render.blood
+
+// Keep protocol selection independent of the compute device. Only the host
+// sees replies, pixel geometry, and the lifetime of terminal placements.
+@derive(Copy, Eq)
+priv enum Protocol { Auto, Kitty, Sixel, Ansi }
+
+priv fn requested_protocol(value: str) -> Protocol {
+    if value == "kitty" { return .Kitty }
+    if value == "sixel" { return .Sixel }
+    if value == "ansi" { return .Ansi }
+    .Auto
+}
+
+// A direct RGB query does not store an image. DA1 fences the query and lists
+// SIXEL as feature 4. The first DA1 field is the terminal class, not a feature.
+priv const PROBE: str = "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c"
+priv const ACK: str = "\x1b_Gi=31;OK\x1b\\"
+
+priv fn advertises_sixel(data: [u8]) -> bool {
+    let end = data.len
+    if end < 7 || end > 128 || data[0] != 27 || data[1] != '[' || data[2] != '?' || data[end-1] != 'c' { return false }
+    let start = 3u64
+    let found = false
+    for i in 3..end {
+        let b = data[i]
+        if b == ';' || i == end-1 {
+            if i == start { return false }
+            if start > 3 && i == start+1 && data[start] == '4' { found = true }
+            start = i+1
+        } else if b < '0' || b > '9' { return false }
+    }
+    found
+}
+
+// DeviceAttrs has no payload in terminal.Event. Recover just this token
+// from the decoder's contiguous receive buffer, even across split reads.
+priv fn device_protocol(data: [u8], end: u64) -> Protocol {
+    if end > data.len { return .Ansi }
+    let start = end
+    while start > 0 && end-start < 128 {
+        start -= 1
+        if data[start] == 27 {
+            if advertises_sixel(data[start..end]) { return .Sixel }
+            break
+        }
+    }
+    .Ansi
+}
+
+priv struct Output {
+    protocol: Protocol
+    kitty: PixelStream
+    packet: str = ""
+    patches: bool
+    sixel: Sixel = Sixel {}
+}
+
+priv fn erase_output(mut out: Output) -> str {
+    if out.protocol is .Kitty { return out.kitty.erase() }
+    ""
+}
+
+// SIXEL paints pixels 1:1. Guessing a cell size can scroll the terminal
+// and break hit testing, so use cells until an actual measurement arrives.
+priv fn effective_protocol(protocol: Protocol, cell: V2) -> Protocol {
+    if protocol is .Sixel && cell.x == 0.0 { return .Ansi }
+    protocol
+}
+
+priv fn output_description(protocol: Protocol, cell: V2, width: u64, height: u64) -> str {
+    let mode = match effective_protocol(protocol,cell) {
+        .Kitty => "kitty",
+        .Sixel => "sixel",
+        _ => if protocol is .Sixel { "ansi (SIXEL needs RENDER_CELL)" } else { "ansi" },
+    }
+    let cw = cell.x
+    let ch = cell.y
+    "render.blood protocol: $mode canvas=${width}x$height cell=${cw}x$ch"
+}
+
+priv fn send_output(mut out: Output, c: Canvas, v: Viewport, cell: V2, terminal_rows: u64, filter: bool)
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if c.width == 0 || c.height == 0 { return }
+    if out.protocol is .Kitty {
+        if out.patches { out.kitty.present(c,v) }
+        else { out.kitty.encode(c,v) }
+        std.sys.Stdio.write_out(out.kitty.packet)?
+        return
+    }
+    out.packet.clear()
+    if effective_protocol(out.protocol,cell) is .Sixel {
+        let w = (cell.x*v.cols.to_f64()).to_u64()
+        let h = (cell.y*v.rows.to_f64()).to_u64()
+        sixel_frame(mut out.sixel,mut out.packet,c,v,w,h,v.top+v.rows == terminal_rows,filter)
+    } else {
+        ansi_frame(mut out.packet,c,v)
+    }
+    std.sys.Stdio.write_out(out.packet)?
+}
+
+// Windows Terminal reports a virtual SIXEL cell (typically 10x20).
+// Layout uses the physical aspect at the wire's horizontal resolution.
+// The packet still uses the terminal's actual SIXEL coordinate system.
+priv fn layout_cell(protocol: Protocol, cell: V2, display: V2) -> V2 {
+    if !(protocol is .Sixel) || cell.x == 0.0 || display.x == 0.0 { return cell }
+    xy(cell.x,cell.x*display.y/display.x)
+}
+
+// SIXEL has no placement scaling. Fit a smaller centered viewport instead
+// of allocating an unbounded raster or stretching mouse coordinates.
+priv fn output_view(w: u64, h: u64, cell: V2, aspect: f64, reserved: u64, protocol: Protocol,
+    layout: V2 = V2 { x: 0.0, y: 0.0 }) -> Viewport {
+    let v = fit_cells(w,h,if layout.x > 0.0 { layout } else { cell },aspect,reserved)
+    if protocol is .Kitty || protocol is .Auto || v.rows == 0 || v.cols == 0 { return v }
+    // Bound the number of escape sequences even for a bogus 65535x65535 PTY.
+    let ansi = effective_protocol(protocol,cell) is .Ansi
+    let width = v.cols.to_f64()*cell.x
+    let height = v.rows.to_f64()*cell.y
+    let factor = if ansi { (262144.0/(v.cols.to_f64()*v.rows.to_f64())).sqrt() }
+        else { (8294400.0/(width*height)).sqrt().min(8192.0/width).min(8192.0/height) }
+    if factor >= 1.0 { return v }
+    v.cols = (v.cols.to_f64()*factor).to_u64()
+    v.rows = (v.rows.to_f64()*factor).to_u64()
+    v.left = (w-v.cols)/2
+    v.top = (h-v.rows)/2
+    v
+}
+
+// Average each half cell in source coordinates, including when the fixed
+// simulation raster is smaller than the terminal grid.
+priv fn cell_rgb(c: Canvas, x: u64, y: u64, cols: u64, rows: u64) -> u64 {
+    let x0 = x*c.width/cols
+    let y0 = y*c.height/rows
+    let x1 = std.num.max(x0+1,(x+1)*c.width/cols)
+    let y1 = std.num.max(y0+1,(y+1)*c.height/rows)
+    let r = 0u64
+    let g = 0u64
+    let b = 0u64
+    for j in y0..y1 {
+        for i in x0..x1 {
+            let k = (j*c.width+i)*3
+            r += c.rgb[k].to_u64()
+            g += c.rgb[k+1].to_u64()
+            b += c.rgb[k+2].to_u64()
+        }
+    }
+    let n = (x1-x0)*(y1-y0)
+    (r/n)*65536+(g/n)*256+b/n
+}
+
+priv fn sgr(mut packet: str, which: u64, color: u64) {
+    let r = color/65536
+    let g = (color/256)%256
+    let b = color%256
+    packet.push("\x1b[${which};2;${r};${g};${b}m")
+}
+
+priv fn ansi_frame(mut packet: str, c: Canvas, v: Viewport) {
+    let fg = 16777216u64
+    let bg = fg
+    let col = v.left+1
+    for y in 0..v.rows {
+        let row = v.top+y+1
+        packet.push("\x1b[${row};${col}H")
+        for x in 0..v.cols {
+            let top = cell_rgb(c,x,2*y,v.cols,2*v.rows)
+            let bottom = cell_rgb(c,x,2*y+1,v.cols,2*v.rows)
+            if fg != top { sgr(mut packet,38,top); fg = top }
+            if bg != bottom { sgr(mut packet,48,bottom); bg = bottom }
+            packet.push("▀")
+        }
+    }
+    packet.push("\x1b[0m")
+}
