@@ -126,12 +126,7 @@ priv fn draw_wire(mut c: render.blood.Canvas, s: Board, edge: Wire) {
     let width = (1.85*z).max(1.0)
     c.elbow(start, p, mid, width, col)
     c.elbow(mid, q, end, width, col)
-    let normal = pt(-dir.y, dir.x)
-    for i in 0..10u64 {
-        let d = i.to_f64()*z
-        let base = tip.minus(dir.times(d))
-        c.stroke(base.minus(normal.times(d*0.51)), base.plus(normal.times(d*0.51)), 1.25*z, col, 1.0)
-    }
+    c.arrowhead(tip, dir, 10.0*z, 10.0*z, col)
     if edge.branch != 0 {
         let yes = edge.branch == 1
         let tag = area(mid.x-23.0*z, mid.y-13.0*z, 46.0*z, 26.0*z)

@@ -13,8 +13,8 @@ import time
 import zlib
 
 
-def resize(cols, rows):
-    size = struct.pack("HHHH", rows, cols, cols * 10, rows * 20)
+def resize(cols, rows, cw=10, ch=20):
+    size = struct.pack("HHHH", rows, cols, cols * cw, rows * ch)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, size)
 
 
@@ -28,7 +28,7 @@ def receive(marker):
     return data
 
 
-def frame(keys=b""):
+def frame(keys=b"", size=(1280, 720)):
     if keys:
         os.write(master, keys)
     data = receive(b"m=0;")
@@ -37,7 +37,11 @@ def frame(keys=b""):
         data.extend(receive(b"\x1b\\"))
     chunks = re.findall(rb"\x1b_G[^;]*?m=[01];([^\x1b]*)\x1b\\", data)
     rgb = zlib.decompress(b"".join(base64.b64decode(chunk, validate=True) for chunk in chunks))
-    assert len(rgb) == 1280 * 720 * 3
+    header = re.search(rb"s=(\d+),v=(\d+),c=(\d+),r=(\d+),", data)
+    w, h, cols, rows = map(int, header.groups())
+    assert (w, h) == size and len(rgb) == w * h * 3
+    if size == (2015, 1131):
+        assert (cols, rows) == (155, 39)
     return rgb
 
 
@@ -46,7 +50,7 @@ resize(128, 36)
 saved = termios.tcgetattr(slave)
 with subprocess.Popen([Path(__file__).with_name("braki").resolve()],
                       stdin=slave, stdout=slave, stderr=slave,
-                      env=dict(os.environ, TERM="xterm-kitty")) as app:
+                      env=dict(os.environ, TERM="xterm-kitty", RENDER_CELL="")) as app:
     try:
         initial = frame()
         os.write(master, b"\x1b[<35;40;12M")
@@ -60,7 +64,17 @@ with subprocess.Popen([Path(__file__).with_name("braki").resolve()],
         resize(30, 8)
         receive(b"Resize to")
         resize(80, 24)
-        assert frame() != code
+        assert frame(size=(800, 460)) != code
+        resize(182, 39, 13, 29)
+        native = frame(size=(2015, 1131))
+        resize(182, 39, 0, 0)
+        receive(b"\x1b[14t")
+        os.write(master, b"\x1b[6;2")
+        time.sleep(.005)
+        assert frame(b"9;13t", (2015, 1131)) == native
+        # The Canvas tab maps back to logical x=610, y=28 on this grid.
+        canvas = frame(b"\x1b[<0;88;2M\x1b[<0;88;2m", (2015, 1131))
+        assert canvas != native and frame(b"t", (2015, 1131)) == native
         os.write(master, b"q")
         receive(b"\x1b[?1049l")
         assert app.wait(timeout=3) == 0 and termios.tcgetattr(slave) == saved

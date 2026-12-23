@@ -20,14 +20,16 @@ pub fn viewport(size: std.sys.Winsize, aspect: f64) -> Viewport {
 }
 
 pub fn fit_viewport(size: std.sys.Winsize, aspect: f64, reserved_rows: u64) -> Viewport {
-    let w = size.cols.to_u64()
-    let h = size.rows.to_u64()
+    let cell = tty_cell(size)
+    fit_cells(size.cols.to_u64(), size.rows.to_u64(), cell, aspect, reserved_rows)
+}
+
+priv fn fit_cells(w: u64, h: u64, cell: V2, aspect: f64, reserved_rows: u64) -> Viewport {
     if w < 36 || h < 12 || h <= reserved_rows || aspect <= 0.0 { return Viewport { left: 0, top: 0, cols: 0, rows: 0 } }
-    let ratio = if size.x_pixels > 0 && size.y_pixels > 0 {
-        size.y_pixels.to_f64() * w.to_f64() / (size.x_pixels.to_f64() * h.to_f64())
-    } else { 2.0 }
-    let shape = aspect * ratio.max(0.5).min(4.0)
-    let cols = std.num.min(w, ((h - reserved_rows).to_f64() * shape).to_u64())
+    let ratio = if cell.x > 0.0 { cell.y / cell.x } else { 2.0 }
+    let shape = aspect * ratio
+    let rounding = if reserved_rows == 0 { 0.5 } else { 0.0 }
+    let cols = std.num.min(w, ((h - reserved_rows).to_f64() * shape + rounding).to_u64())
     let rows = std.num.min(h - reserved_rows, (cols.to_f64() / shape + 0.5).to_u64())
     Viewport { left: (w - cols) / 2, top: (h - rows) / 2, cols, rows }
 }

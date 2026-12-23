@@ -14,67 +14,35 @@ pub fn Canvas.panel(mut c: Canvas, r: Rect, radius: f64, hex: u32, opacity: f64 
     let b = xy(r.x + r.w, r.y + r.h).times(c.scale)
     let rad = radius.max(0.0).min(r.w.min(r.h) * 0.5) * c.scale
     let color = pigment(hex)
+    let red = channel(color.r)
+    let green = channel(color.g)
+    let blue = channel(color.b)
+    let first = bound_index(a.x, c.width)
+    let last = bound_index(b.x + 1.0, c.width)
+    let solid_left = bound_index(a.x + rad + 1.0, c.width)
+    let solid_right = bound_index(b.x - rad, c.width)
     for y in bound_index(a.y, c.height)..bound_index(b.y + 1.0, c.height) {
         let py = y.to_f64() + 0.5
         let dy = (a.y - py).max(py - b.y) + rad
-        for x in bound_index(a.x, c.width)..bound_index(b.x + 1.0, c.width) {
+        // Bypass distance and blending work across opaque interior spans.
+        let x = first
+        while x < last {
+            if opacity >= 1.0 && dy <= rad - 0.5 && x >= solid_left && x < solid_right {
+                while x < solid_right {
+                    let i = (y*c.width + x)*3
+                    c.rgb[i] = red
+                    c.rgb[i+1] = green
+                    c.rgb[i+2] = blue
+                    x += 1
+                }
+                continue
+            }
             let px = x.to_f64() + 0.5
             let dx = (a.x - px).max(px - b.x) + rad
             let d = if dx > 0.0 && dy > 0.0 { (dx * dx + dy * dy).sqrt() } else { dx.max(dy) }
             c.pixel(x, y, color, opacity * unit_value(rad + 0.5 - d))
+            x += 1
         }
-    }
-}
-
-// Printable ASCII, one row-major 8-bit coverage mask per glyph, starting
-// with space. The application supplies the atlas and proportional advances.
-pub struct BitmapFont {
-    width: u64
-    height: u64
-    advances: Vec<u8>
-    coverage: Vec<u8>
-}
-
-priv fn glyph(code: u8) -> u64 {
-    if code >= 32 && code <= 126 { code.to_u64() - 32 } else { 31 }
-}
-
-pub fn BitmapFont.measure(font: BitmapFont, text: str, height: f64) -> f64 {
-    if font.height == 0 || font.advances.len() < 95 || height <= 0.0 { return 0.0 }
-    let width = 0u64
-    for i in 0..text.len() { width += font.advances[glyph(text.byte(i))].to_u64() }
-    width.to_f64() * height / font.height.to_f64()
-}
-
-pub fn Canvas.label(mut c: Canvas, font: BitmapFont, pos: V2, text: str, height: f64, hex: u32) {
-    let w = font.width
-    let h = font.height
-    if w == 0 || h == 0 || height <= 0.0 || font.advances.len() < 95 { return }
-    if font.coverage.len() / w / h < 95 { return }
-    let color = pigment(hex)
-    let scale = height * c.scale / h.to_f64()
-    let left = pos.x * c.scale
-    let top = pos.y * c.scale
-    for i in 0..text.len() {
-        if left >= c.width.to_f64() { break }
-        let g = glyph(text.byte(i))
-        let start = g * w * h
-        for y in bound_index(top, c.height)..bound_index(top + height * c.scale, c.height) {
-            let sy = ((y.to_f64() + 0.5 - top) / scale - 0.5).max(0.0).min((h - 1).to_f64())
-            let row = start + sy.to_u64() * w
-            let next = start + std.num.min(sy.to_u64() + 1, h - 1) * w
-            let fy = sy - sy.to_u64().to_f64()
-            for x in bound_index(left, c.width)..bound_index(left + w.to_f64() * scale, c.width) {
-                let sx = ((x.to_f64() + 0.5 - left) / scale - 0.5).max(0.0).min((w - 1).to_f64())
-                let u = sx.to_u64()
-                let v = std.num.min(u + 1, w - 1)
-                let fx = sx - u.to_f64()
-                let a = font.coverage[row + u].to_f64() * (1.0 - fx) + font.coverage[row + v].to_f64() * fx
-                let b = font.coverage[next + u].to_f64() * (1.0 - fx) + font.coverage[next + v].to_f64() * fx
-                c.pixel(x, y, color, (a * (1.0 - fy) + b * fy) / 255.0)
-            }
-        }
-        left += font.advances[g].to_f64() * scale
     }
 }
 
@@ -107,4 +75,26 @@ pub fn Canvas.elbow(mut c: Canvas, a: V2, b: V2, d: V2,
         last = next
     }
     c.stroke(end, d, width, col, 1.0)
+}
+
+// Fill a triangular arrowhead with one coverage evaluation per pixel.
+pub fn Canvas.arrowhead(mut c: Canvas, tip: V2, direction: V2, length: f64, width: f64, hex: u32) {
+    let magnitude = direction.norm()
+    if length <= 0.0 || width <= 0.0 || magnitude <= 0.0 { return }
+    let dir = direction.times(1.0/magnitude)
+    let p = tip.times(c.scale)
+    let depth = length*c.scale
+    let radius = width*c.scale*0.5
+    let side = (depth*depth + radius*radius).sqrt()
+    let span = side + 1.0
+    let color = pigment(hex)
+    for y in bound_index(p.y-span, c.height)..bound_index(p.y+span, c.height) {
+        for x in bound_index(p.x-span, c.width)..bound_index(p.x+span, c.width) {
+            let delta = p.minus(xy(x.to_f64()+0.5, y.to_f64()+0.5))
+            let along = delta.dot(dir)
+            let across = (delta.x*dir.y - delta.y*dir.x).abs()
+            let edge = (along*radius - across*depth) / side
+            c.pixel(x, y, color, unit_value(0.5 + edge.min(depth-along)))
+        }
+    }
 }

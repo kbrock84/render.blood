@@ -1,0 +1,67 @@
+namespace render.blood
+
+// Terminal reports can be absent behind a PTY bridge. A zero cell requests
+// the existing 2:1 placement fallback and a high-density raster.
+priv fn valid_cell(w: f64, h: f64) -> V2 {
+    if w < 1.0 || h < 1.0 || w > 256.0 || h > 512.0 || h < w * 0.5 || h > w * 4.0 {
+        return xy(0.0, 0.0)
+    }
+    xy(w, h)
+}
+
+priv fn cell_override(value: str) -> V2 {
+    let w = 0u64
+    let h = 0u64
+    let second = false
+    if value.len() > 7 { return xy(0.0, 0.0) }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b == 'x' && !second { second = true; continue }
+        if b < 48 || b > 57 { return xy(0.0, 0.0) }
+        if second { h = h * 10 + b.to_u64() - 48 }
+        else { w = w * 10 + b.to_u64() - 48 }
+    }
+    valid_cell(w.to_f64(), h.to_f64())
+}
+
+// Xterm's CSI 16 t and 14 t replies use height before width. The terminal
+// decoder frames these as Unknown, keeping ordinary input in the same read.
+priv fn reported_cell(data: [u8], cols: u64, rows: u64) -> V2 {
+    let none = xy(0.0, 0.0)
+    let n = data.len
+    if n < 8 || n > 16 || data[0] != 27 || data[1] != '[' || data[3] != ';' || data[n-1] != 't' { return none }
+    if data[2] != '6' && data[2] != '4' { return none }
+    let h = 0u64
+    let w = 0u64
+    let second = false
+    for i in 4..(n-1) {
+        let b = data[i]
+        if b == ';' && !second { second = true; continue }
+        if b < 48 || b > 57 { return none }
+        if second { w = w * 10 + b.to_u64() - 48 }
+        else { h = h * 10 + b.to_u64() - 48 }
+    }
+    if data[2] == '6' { return valid_cell(w.to_f64(), h.to_f64()) }
+    if cols == 0 || rows == 0 { return none }
+    valid_cell(w.to_f64()/cols.to_f64(), h.to_f64()/rows.to_f64())
+}
+
+priv fn tty_cell(size: std.sys.Winsize) -> V2 {
+    if size.cols == 0 || size.rows == 0 { return xy(0.0, 0.0) }
+    valid_cell(size.x_pixels.to_f64()/size.cols.to_f64(), size.y_pixels.to_f64()/size.rows.to_f64())
+}
+
+priv fn resize_ui(mut c: Canvas, logical: V2, v: Viewport, cell: V2) {
+    let px = if cell.x > 0.0 { xy(v.cols.to_f64()*cell.x, v.rows.to_f64()*cell.y) } else { logical.times(2.0) }
+    // Bound both allocation and encode work for large or untrusted sizes.
+    let factor = (8294400.0 / (px.x * px.y).max(1.0)).sqrt().min(1.0)
+    let w = (px.x * factor + 0.5).max(1.0).to_u64()
+    let h = (px.y * factor + 0.5).max(1.0).to_u64()
+    if w != c.width || h != c.height {
+        c.width = w
+        c.height = h
+        c.rgb = Vec.zeroed_u8(w * h * 3)
+    }
+    // Keep an isotropic drawing scale even when the last cell is rounded.
+    c.scale = (w.to_f64()/logical.x).min(h.to_f64()/logical.y)
+}

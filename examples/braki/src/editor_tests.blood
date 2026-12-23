@@ -2,7 +2,7 @@ namespace braki
 
 test "palette placement and dragging use zoomed world coordinates" {
     let s = pipeline()
-    assert s.font.coverage.len() == 95 * 24 * 24
+    assert s.font.glyphs.len() == 95
     s.zoom(center(), 2.0)
     s.press(pt(60.0, 240.0))
     s.press(pt(480.0, 240.0))

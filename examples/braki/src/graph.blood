@@ -14,7 +14,7 @@ pub struct Block { pos: render.blood.V2, kind: u64, label: str }
 @derive(Copy)
 pub struct Wire { a: u64, b: u64, branch: u64 = 0 }
 pub struct Board {
-    font: render.blood.BitmapFont
+    font: render.blood.OutlineFont
     nodes: Vec<Block> = []
     wires: Vec<Wire> = []
     view: render.blood.View2D

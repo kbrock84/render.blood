@@ -1,11 +1,29 @@
 namespace braki
 
-// A..P are coverage levels. Lowercase letters encode runs of transparent pixels.
-priv fn unpack(mut mask: Vec<u8>, data: str) {
-    for i in 0..data.len() {
-        let b = data.byte(i)
-        if b >= 97 {
-            for k in 0..(b.to_u64() - 95) { mask.push(0) }
-        } else { mask.push((b - 65) * 17) }
+priv fn nibble(b: u8) -> u64 {
+    if b <= 57 { b.to_u64() - 48 } else { b.to_u64() - 87 }
+}
+
+priv fn coordinate(path: str, i: u64) -> f64 {
+    (nibble(path.byte(i))*16 + nibble(path.byte(i+1))).to_f64()
+}
+
+// Each contour contains hex x,y pairs. Spaces separate closed contours.
+priv fn outline(mut font: render.blood.OutlineFont, advance: f64, path: str) {
+    let glyph = render.blood.Glyph { advance }
+    let i = 0u64
+    while i+3 < path.len() {
+        let first = pt(coordinate(path, i), coordinate(path, i+2))
+        let last = first
+        i += 4
+        while i+3 < path.len() && path.byte(i) != 32 {
+            let next = pt(coordinate(path, i), coordinate(path, i+2))
+            glyph.edges.push(render.blood.FontEdge { a: last, b: next })
+            last = next
+            i += 4
+        }
+        glyph.edges.push(render.blood.FontEdge { a: last, b: first })
+        i += 1
     }
+    font.glyphs.push(glyph)
 }

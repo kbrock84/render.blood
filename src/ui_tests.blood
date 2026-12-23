@@ -20,12 +20,49 @@ test "adjacent panels share one edge and clip to a scaled canvas" {
     assert c.rgb[(18 * 20 + 10) * 3 + 1] == 255
 }
 
-test "text measurement and ink use the same advances" {
-    let font = BitmapFont { width: 1, height: 1, advances: Vec.zeroed_u8(95), coverage: Vec.zeroed_u8(95) }
-    font.advances[33] = 2
-    font.coverage[33] = 255
+test "outline text uses proportional advances and fractional pixel coverage" {
+    let font = OutlineFont { height: 4.0 }
+    for i in 0..95u64 {
+        let g = Glyph { advance: 8.0 }
+        if i == 33 {
+            g.edges.push(FontEdge { a: xy(0.0, 0.0), b: xy(0.0, 4.0) })
+            g.edges.push(FontEdge { a: xy(2.0, 4.0), b: xy(2.0, 0.0) })
+        }
+        font.glyphs.push(g)
+    }
     let c = Canvas.create(4, 1, 4.0)
     c.label(font, xy(0.0, 0.0), "AA", 1.0, 0xffffff)
     assert font.measure("AA", 1.0) == 4.0
-    assert c.rgb[0] == 255 && c.rgb[3] == 0 && c.rgb[6] == 255
+    assert c.rgb[0] == 128 && c.rgb[3] == 0 && c.rgb[6] == 128
+}
+
+test "cell reports correct tall terminals and reject invalid overrides" {
+    let cell = cell_override("13x29")
+    assert cell.x == 13.0 && cell.y == 29.0
+    assert cell_override("999x1").x == 0.0 && cell_override("13x0").x == 0.0
+    let v = fit_cells(182, 39, cell, 16.0/9.0, 0)
+    assert v.cols == 155 && v.rows == 39 && v.left == 13
+    let c = Canvas.create(16, 9, 16.0)
+    resize_ui(mut c, xy(1280.0, 720.0), v, cell)
+    assert c.width == 2015 && c.height == 1131
+    assert (c.scale*720.0 - 1131.0).abs() < 0.001
+}
+
+test "UI raster follows resize and bounds oversized displays" {
+    let c = Canvas.create(128, 72, 128.0)
+    let logical = xy(128.0, 72.0)
+    let cell = xy(10.0, 20.0)
+    resize_ui(mut c, logical, fit_cells(80, 24, cell, 16.0/9.0, 0), cell)
+    assert c.width == 800 && c.height == 460 && c.rgb.len() == 800*460*3
+    resize_ui(mut c, logical, fit_cells(768, 216, cell, 16.0/9.0, 0), cell)
+    assert c.width == 3840 && c.height == 2160
+    resize_ui(mut c, logical, fit_cells(80, 24, xy(0.0, 0.0), 16.0/9.0, 0), xy(0.0, 0.0))
+    assert c.width == 256 && c.height == 144
+}
+
+test "arrowheads clip and follow the connector direction" {
+    let c = Canvas.create(16, 16, 16.0)
+    c.arrowhead(xy(8.0, 1.0), xy(0.0, -2.0), 8.0, 8.0, 0xff0000)
+    assert c.rgb[(6*16+8)*3] == 255 && c.rgb[(6*16+13)*3] == 0
+    assert c.rgb[(11*16+8)*3] == 0
 }

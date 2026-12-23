@@ -6,7 +6,7 @@ A terminal version of the release pipeline from [braki.dev](https://braki.dev/).
 
 ## Run
 
-From the root of this checkout, use Blood 0.0.19 on Linux or WSL in a terminal that supports the Kitty graphics protocol. A wide terminal around 128 × 36 cells works well for the 1280 × 720 canvas.
+From the root of this checkout, use Blood 0.0.19 on Linux or WSL in a terminal that supports the Kitty graphics protocol. The 1280 × 720 logical layout scales to the terminal. A wide window gives the graph more room.
 
 ```sh
 blood pkg fetch
@@ -14,6 +14,14 @@ cd examples/braki
 blood build --release -o braki
 ./braki
 ```
+
+The editor draws text from outlines at the fitted pixel resolution. If WSL or a terminal bridge hides pixel dimensions, set the cell size in physical pixels (width × height). For a 13 × 29 cell, run
+
+```sh
+RENDER_CELL=13x29 ./braki
+```
+
+Use the regular command when automatic detection works. A manual override stays fixed if you change the terminal font size.
 
 The workspace resolves `render.blood` from this checkout. Rebuild after changing the engine. The sample works in memory. Quitting discards edits. Code view describes the diagram and omits manual positions and executable workflow steps. The sample never invokes the Braki CLI.
 
@@ -48,4 +56,4 @@ Labels support up to 24 printable ASCII characters. The editor excludes brackets
 
 Run `blood test` for the workspace tests. After building, `python3 smoke.py` checks the actual terminal stream, mouse input, idle behavior, resizing and terminal cleanup using only the Python standard library.
 
-The bundled ASCII atlas is derived from Lato Bold under the [SIL Open Font License](OFL.txt). To regenerate it, run `python3 atlas.py` with Pillow 13 and Debian's `fonts-lato` installed. Neither is required to build or run the sample.
+The bundled ASCII outline set is derived from Lato Bold under the [SIL Open Font License](OFL.txt). To regenerate it, run `python3 atlas.py` with fontTools and Debian's `fonts-lato` installed. Neither is required to build or run the sample.

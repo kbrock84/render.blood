@@ -56,6 +56,10 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
     let decoder = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, 1, 1)
     let input = std.bytes.Bytes.new()
     let bounds = xy(c.width.to_f64() / c.scale, c.height.to_f64() / c.scale)
+    let manual = if ui { cell_override(std.sys.Env.var("RENDER_CELL") ?? "") } else { xy(0.0, 0.0) }
+    let reply = xy(0.0, 0.0)
+    let queried = false
+    let measured = false
     let due = last
     let lag = 0u64
     let paused = false
@@ -69,10 +73,19 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
         let size = std.sys.Tty.winsize(fd)?
         let w = size.cols.to_u64()
         let h = size.rows.to_u64()
-        let v = fit_viewport(size, bounds.x / bounds.y, if ui { 0 } else { 4 })
+        let changed = w != old_w || h != old_h || old_px != size.x_pixels || old_py != size.y_pixels
+        let tty = tty_cell(size)
+        if changed { queried = ui && manual.x == 0.0 && tty.x == 0.0 }
+        if changed && queried {
+            std.sys.Stdio.write_out("\x1b[16t\x1b[14t")?
+            queried = true
+        }
+        let cell = if manual.x > 0.0 { manual } else if tty.x > 0.0 { tty } else { reply }
+        let v = fit_cells(w, h, cell, bounds.x / bounds.y, if ui { 0 } else { 4 })
         let active = v.rows > 0 && v.cols > 0
         let now = std.perf.now_ns()
-        if w != old_w || h != old_h || old_px != size.x_pixels || old_py != size.y_pixels {
+        if changed || measured {
+            measured = false
             let remove = stream.erase()
             std.sys.Stdio.write_out("$remove$CLEAR_STAGE")?
             old_w = w
@@ -84,7 +97,9 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
                 let hint = if ui { "Resize to 36x12   Ctrl-C quit" } else { "Resize to 36x12   q quit" }
                 std.sys.Stdio.write_out(hint)?
             }
-            due = now
+            // Give a missing pixel report one short round trip before
+            // presenting a fallback. Later replies still correct the view.
+            due = if changed && queried && cell.x == 0.0 { now + 65000000 } else { now }
             redraw = true
         }
         if active && !paused && !ui { tick(mut scene, mut lag, now - last) }
@@ -95,6 +110,7 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
                 std.sys.Stdio.write_out(next)?
                 caption = next
             }
+            if ui { resize_ui(mut c, bounds, v, cell) }
             draw(mut scene, mut c)
             stream.encode(c, v)
             std.sys.Stdio.write_out(stream.packet)?
@@ -123,8 +139,22 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
             } else if ev is .Mouse { col, row, kind, button, sub_x, sub_y, .. } && active {
                 let x = col.to_f64() + sub_x.to_f64() / 256.0
                 let y = row.to_f64() + sub_y.to_f64() / 256.0
-                let pos = v.map_pointer(x, y, bounds)
+                let extent = xy(c.width.to_f64() / c.scale, c.height.to_f64() / c.scale)
+                let pos = v.map_pointer(x, y, extent)
                 if pointer(mut scene, pos.x, pos.y, kind, button) { redraw = true }
+            } else if ev is .Unknown { span } && queried {
+                let off = span.off.to_u64()
+                let end = off + span.len.to_u64()
+                if end > decoder.rx.len() { continue }
+                let bytes = decoder.rx.view_of()[off..end]
+                let report = reported_cell(bytes, w, h)
+                if report.x > 0.0 {
+                    if bytes[2] == '6' { queried = false }
+                    if report.x != reply.x || report.y != reply.y {
+                        reply = report
+                        measured = true
+                    }
+                }
             }
         }
     }

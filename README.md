@@ -55,9 +55,11 @@ Call `render.blood.run_graphics(mut scene, mut canvas)?` from a function that ca
 
 Implement [`UiScene`](src/ui.blood) and call `render.blood.run_ui(mut scene, mut canvas)?` with the same capabilities as `run_graphics`. The UI fills the fitted viewport without a framework header or footer. It draws on startup, resize and key input. Return `true` from `pointer_ui` when the pointer changed something visible. Return `true` from `key_ui` to exit. Ctrl-C is reserved for exit, so text fields can handle keys like `p`, `q` and Escape themselves.
 
-The [UI drawing helpers](src/widgets.blood) use logical canvas coordinates. Reuse a `Rect` for `panel` and `contains`, round bends with `elbow`, and use `View2D.screen` and `View2D.world` to map drawing and input through the same positive zoom and offset. `zoom_at` keeps a point fixed during zoom.
+The [UI drawing helpers](src/widgets.blood) use logical canvas coordinates. Reuse a `Rect` for `panel` and `contains`, draw connections with `elbow` and `arrowhead`, and use `View2D.screen` and `View2D.world` to map drawing and input through the same positive zoom and offset. `zoom_at` keeps a point fixed during zoom.
 
-`Canvas.label` and `BitmapFont.measure` take a line height in logical units. Supply a fixed-size, row-major alpha mask per printable ASCII character, in byte order from space through tilde, with one advance per character. Other bytes use the question mark glyph. The [example atlas](examples/braki/src/font.blood) shows how to embed a font without a system font dependency.
+`run_ui` keeps your canvas's logical dimensions and resizes its RGB buffer to the fitted terminal viewport, up to about 8.3 megapixels. Rebuild any pixel-sized caches when the raster changes. The runtime uses terminal pixel dimensions, then asks for cell or text-area dimensions if the PTY omits them. With no report it assumes cells twice as tall as wide and uses a double-density raster. Set `RENDER_CELL=13x29` to override detection for a 13-pixel-wide, 29-pixel-tall cell. `run_graphics` retains the fixed raster for animations.
+
+[`Canvas.label` and `OutlineFont.measure`](src/text.blood) take a line height in logical units. Supply closed contours and an advance per printable ASCII glyph, in byte order from space through tilde. Each edge uses the same units as the font height, with y increasing downwards. Fill uses the even-odd rule. Other bytes use the question mark glyph. The [example font loader](examples/braki/src/font.blood) shows how to embed outlines without a system font dependency.
 
 ## Check the library and editor
 
