@@ -112,3 +112,43 @@ test "original UI callbacks retain their distinct boolean conventions" {
     assert s.x == 33.0
     assert ui_event(mut s, .Pointer { pos: xy(3.0,4.0), kind: terminal.MOUSE_RELEASE, button: 0, mods: 0 }) is .Ignore
 }
+
+priv fn check_clipped_line(font: OutlineFont, align: Align, text: str, height: f64, width: f64) {
+    let c = Canvas.create(160,80,160.0)
+    let clip = rect(40.0,20.0,width,40.0)
+    c.text_box(font,clip,text,TextStyle { align, height })
+    let lit = false
+    for y in 0..c.height {
+        for x in 0..c.width {
+            if c.rgb[(y*c.width+x)*3] == 0 { continue }
+            assert clip.contains(xy(x.to_f64(),y.to_f64()))
+            lit = true
+        }
+    }
+    assert lit
+}
+
+test "unwrapped overflow and a glyph wider than its box clip without stalling" {
+    let font = default_font()
+    check_clipped_line(font,.Left,"Hello, world",20.0,25.0)
+    check_clipped_line(font,.Center,"This is a long line of text",18.0,80.0)
+    check_clipped_line(font,.Right,"Run tests",24.0,30.0)
+    check_clipped_line(font,.Center,"W",40.0,8.0)
+}
+
+test "panning a label off the left edge preserves the visible suffix" {
+    let font = default_font()
+    let full = Canvas.create(210,80,210.0)
+    let panned = Canvas.create(160,80,160.0)
+    full.label(font,xy(0.0,12.0),"Run tests",24.0,0xffffff)
+    panned.label(font,xy(-50.0,12.0),"Run tests",24.0,0xffffff)
+    let lit = false
+    for y in 0..panned.height {
+        for x in 0..panned.width {
+            let value = panned.rgb[(y*panned.width+x)*3]
+            assert value == full.rgb[(y*full.width+x+50)*3]
+            if value != 0 { lit = true }
+        }
+    }
+    assert lit
+}

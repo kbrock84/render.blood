@@ -76,6 +76,7 @@ priv fn draw_text(mut c: Canvas, font: OutlineFont, pos: V2, text: str, height: 
                 while j+1 < cuts.len() {
                     let a = cuts[j]
                     let b = cuts[j+1]
+                    j += 2
                     let start = std.num.max(x0, bound_index(a, x1))
                     let stop = bound_index(b + 1.0, x1)
                     if stop <= start { continue }
@@ -85,7 +86,6 @@ priv fn draw_text(mut c: Canvas, font: OutlineFont, pos: V2, text: str, height: 
                         let px = x.to_f64()
                         coverage[x] += b.min(px+1.0) - a.max(px)
                     }
-                    j += 2
                 }
             }
             if lo < hi {
