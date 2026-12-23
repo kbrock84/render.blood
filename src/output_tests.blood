@@ -1,0 +1,51 @@
+namespace render.blood
+
+test "DA1 feature four is distinct from terminal class and compound parameters" {
+    assert advertises_sixel("\x1b[?62;4c")
+    assert advertises_sixel("\x1b[?61;4;6;14;42c")
+    assert !advertises_sixel("\x1b[?4;14;42c")
+    assert !advertises_sixel("\x1b[?61;14;42c")
+    assert !advertises_sixel("\x1b[?61;4;xc")
+    assert !advertises_sixel("\x1b[?61;4;")
+    assert !advertises_sixel("\x1b[>61;4c")
+    assert !advertises_sixel("")
+}
+
+test "only measured SIXEL output is scaled to fit the terminal" {
+    let cell = xy(14.0,28.0)
+    let v = output_view(500,200,cell,2.0,4,.Sixel)
+    assert v.cols*14*v.rows*28 <= 8294400
+    assert v.cols < 500 && v.left == (500-v.cols)/2 && v.top == (200-v.rows)/2
+    let full = output_view(500,200,cell,2.0,4,.Kitty)
+    assert full.cols == 500
+    assert effective_protocol(.Sixel,xy(0.0,0.0)) is .Ansi
+    assert effective_protocol(.Sixel,cell) is .Sixel
+    let huge = output_view(65000,65000,cell,2.0,4,.Ansi)
+    assert huge.rows*huge.cols <= 262144
+}
+
+test "ANSI combines the averaged upper and lower pixels into one cell" {
+    let c = Canvas.create(2,2,2.0)
+    c.rgb[0] = 255
+    c.rgb[8] = 255
+    c.rgb[11] = 255
+    let packet = ""
+    ansi_frame(mut packet,c,Viewport { left: 3, top: 1, cols: 1, rows: 1 })
+    assert packet == "\x1b[2;4H\x1b[38;2;127;0;0m\x1b[48;2;0;0;255m▀\x1b[0m"
+}
+
+test "SIXEL reuses its scratch buffers without retaining colors between frames" {
+    let c = Canvas.create(5,7,5.0)
+    let v = Viewport { left: 0, top: 0, cols: 1, rows: 1 }
+    assert sixel_height(713,true) == 708 && sixel_height(713,false) == 713
+    let s = Sixel {}
+    let packet = ""
+    c.background(0xff0000)
+    sixel_frame(mut s,mut packet,c,v,5,7)
+    assert std.text.contains(packet,"#0;2;100;0;0$$#0!5~-$$#0!5@")
+    packet.clear()
+    c.background(0x0000ff)
+    sixel_frame(mut s,mut packet,c,v,3,2)
+    assert std.text.contains(packet,"#0;2;0;0;100$$#0BBB")
+    assert s.keys.len() == 1
+}

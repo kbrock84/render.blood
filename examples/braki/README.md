@@ -6,7 +6,7 @@ A terminal version of the release pipeline from [braki.dev](https://braki.dev/).
 
 ## Run
 
-From the root of this checkout, use Blood 0.0.20 on Linux or WSL in a terminal that supports the Kitty graphics protocol. The 1280 × 720 logical layout scales to the terminal. A wide window gives the graph more room.
+From the root of this checkout, use Blood 0.0.20 on Linux or WSL. For readable labels, use Kitty graphics or SIXEL. The ANSI fallback shows a low-resolution preview. See [terminal output](../../README.md#terminal-output) for overrides. The 1280 × 720 logical layout scales to the terminal. A wide window gives the graph more room.
 
 ```sh
 blood pkg fetch

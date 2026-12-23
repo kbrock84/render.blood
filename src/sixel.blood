@@ -1,0 +1,207 @@
+namespace render.blood
+
+// Spend more bins on the near-black tones in shadows and glass. Preserve
+// original channel sums so antialiased edges contribute their actual RGB.
+@derive(Copy)
+priv struct Bin { count: u64 = 0, r: u64 = 0, g: u64 = 0, b: u64 = 0, index: u64 = 0 }
+
+@derive(Copy)
+priv struct ColorBox { start: u64, end: u64, axis: u64, mid: u64, score: u64 }
+
+priv struct Sixel {
+    histogram: Vec<Bin> = []
+    keys: Vec<u64> = []
+    boxes: Vec<ColorBox> = []
+    // Each six-row band is a sparse list of nonempty columns per color.
+    first: Vec<u64> = []
+    last: Vec<u64> = []
+    next: Vec<u64> = []
+    masks: Vec<u8> = []
+    columns: Vec<u64> = []
+}
+
+// 16 levels below 48 and 26 levels from 48 through 255.
+priv const LEVELS: u64 = 42
+
+priv fn tone(value: u8) -> u64 {
+    let v = value.to_u64()
+    if v < 48 { v/3 } else { 16+(v-48)/8 }
+}
+
+priv fn bin_key(rgb: [u8], i: u64) -> u64 {
+    tone(rgb[i])*LEVELS*LEVELS+tone(rgb[i+1])*LEVELS+tone(rgb[i+2])
+}
+
+priv fn color_box(keys: [u64], bins: [Bin], start: u64, end: u64) -> ColorBox {
+    let lo = [LEVELS-1,LEVELS-1,LEVELS-1]
+    let hi = [0u64,0u64,0u64]
+    let count = 0u64
+    for i in start..end {
+        let k = keys[i]
+        count += bins[k].count
+        for j in 0..3u64 {
+            let value = k%LEVELS
+            lo[j] = std.num.min(lo[j],value)
+            hi[j] = std.num.max(hi[j],value)
+            k /= LEVELS
+        }
+    }
+    let axis = 0u64
+    for j in 1..3u64 {
+        if hi[j]-lo[j] > hi[axis]-lo[axis] { axis = j }
+    }
+    let span = hi[axis]-lo[axis]
+    // Emphasize wide ranges so a small, saturated accent survives even on
+    // a nearly monochrome canvas. A singleton has score zero.
+    ColorBox { start, end, axis: if axis == 0 { 1 } else if axis == 1 { LEVELS } else { LEVELS*LEVELS },
+        mid: (lo[axis]+hi[axis])/2, score: span*span*span*count }
+}
+
+priv fn palette(mut s: Sixel, mut packet: str, rgb: [u8]) {
+    if s.histogram.len() == 0 { s.histogram = Vec.filled<Bin>(LEVELS*LEVELS*LEVELS,Bin {}) }
+    for key in s.keys { s.histogram[key] = Bin {} }
+    s.keys.clear()
+    s.boxes.clear()
+    for pixel in 0..(rgb.len/3) {
+        let i = pixel*3
+        let key = bin_key(rgb,i)
+        if s.histogram[key].count == 0 { s.keys.push(key) }
+        s.histogram[key].count += 1
+        s.histogram[key].r += rgb[i].to_u64()
+        s.histogram[key].g += rgb[i+1].to_u64()
+        s.histogram[key].b += rgb[i+2].to_u64()
+    }
+    let root = color_box(s.keys.view_of(),s.histogram.view_of(),0,s.keys.len())
+    s.boxes.push(root)
+    while s.boxes.len() < 256 {
+        let best = 0u64
+        for j in 1..s.boxes.len() {
+            if s.boxes[j].score > s.boxes[best].score { best = j }
+        }
+        let box = s.boxes[best]
+        if box.score == 0 { break }
+        let split = box.start
+        for j in box.start..box.end {
+            let k = s.keys[j]
+            if (k/box.axis)%LEVELS <= box.mid {
+                s.keys[j] = s.keys[split]
+                s.keys[split] = k
+                split += 1
+            }
+        }
+        let left = color_box(s.keys.view_of(),s.histogram.view_of(),box.start,split)
+        let right = color_box(s.keys.view_of(),s.histogram.view_of(),split,box.end)
+        s.boxes[best] = left
+        s.boxes.push(right)
+    }
+    for id in 0..s.boxes.len() {
+        let box = s.boxes[id]
+        let sum = Bin {}
+        for j in box.start..box.end {
+            let k = s.keys[j]
+            s.histogram[k].index = id
+            let bin = s.histogram[k]
+            sum.count += bin.count
+            sum.r += bin.r
+            sum.g += bin.g
+            sum.b += bin.b
+        }
+        let n = sum.count*255
+        let r = (sum.r*100+n/2)/n
+        let g = (sum.g*100+n/2)/n
+        let b = (sum.b*100+n/2)/n
+        packet.push("#$id;2;$r;$g;$b")
+    }
+}
+
+priv fn sixel_run(mut packet: str, bits: u8, count: u64) {
+    let ascii = (63u8+bits) & 127u8
+    if count >= 4 {
+        packet.push("!$count")
+        std.text.push_byte(mut packet,ascii)
+    } else {
+        for i in 0..count { std.text.push_byte(mut packet,ascii) }
+    }
+}
+
+// Slots are one-based. Multiple rows with the same color at the same
+// column combine into a single six-bit mask. Skip gaps with a zero mask.
+priv fn sixel_band(mut s: Sixel, mut packet: str, c: Canvas, y: u64, w: u64, h: u64) {
+    let rows = std.num.min(6u64,h-y)
+    let offsets: [u64; 6] = [0; 6]
+    for dy in 0..rows {
+        let sy = ((y+dy)*2+1)*c.height/(2*h)
+        offsets[dy] = sy*c.width*3
+    }
+    let rgb = c.rgb.view_of()
+    for x in 0..w {
+        for dy in 0..rows {
+            let bit = (1u64 << dy).to_u8()
+            let key = bin_key(rgb,offsets[dy]+s.columns[x])
+            let id = s.histogram[key].index
+            let pos = x*6+1
+            let prev = s.last[id]
+            if prev >= pos {
+                s.masks[prev] |= bit
+            } else {
+                let slot = pos+dy
+                if prev == 0 { s.first[id] = slot }
+                else { s.next[prev] = slot }
+                s.last[id] = slot
+                s.masks[slot] = bit
+                s.next[slot] = 0
+            }
+        }
+    }
+    for id in 0..s.boxes.len() {
+        let slot = s.first[id]
+        if slot == 0 { continue }
+        packet.push("$#$id")
+        let column = 0u64
+        while slot != 0 {
+            let x = (slot-1)/6
+            sixel_run(mut packet,0,x-column)
+            let mask = s.masks[slot]
+            column = x+1
+            slot = s.next[slot]
+            while slot != 0 && (slot-1)/6 == column && s.masks[slot] == mask {
+                column += 1
+                slot = s.next[slot]
+            }
+            sixel_run(mut packet,mask,column-x)
+        }
+        s.first[id] = 0
+        s.last[id] = 0
+    }
+}
+
+// Terminals may scroll a whole text row when even an incomplete six-row
+// band touches the bottom margin. Crop the last 0..5 pixels there, without
+// resampling the remaining text or changing the pointer transform.
+priv fn sixel_height(h: u64, bottom: bool) -> u64 {
+    if bottom && h >= 6 { h-h%6 } else { h }
+}
+
+priv fn sixel_frame(mut s: Sixel, mut packet: str, c: Canvas, v: Viewport, w: u64, h: u64, bottom: bool = false) {
+    if w == 0 || h == 0 || c.width == 0 || c.height == 0 { return }
+    if s.columns.len() != w {
+        s.columns = Vec.filled<u64>(w,0)
+        s.next = Vec.filled<u64>(6*w+1,0)
+        s.masks = Vec.zeroed_u8(6*w+1)
+        s.first = Vec.filled<u64>(256,0)
+        s.last = Vec.filled<u64>(256,0)
+    }
+    for x in 0..w { s.columns[x] = ((x*2+1)*c.width/(2*w))*3 }
+    let visible = sixel_height(h,bottom)
+    let row = v.top+1
+    let col = v.left+1
+    packet.push("\x1b[${row};${col}H\x1bP0;1;0q\"1;1;$w;$visible")
+    palette(mut s,mut packet,c.rgb.view_of())
+    let y = 0u64
+    while y < visible {
+        if y != 0 { packet.push("-") }
+        sixel_band(mut s,mut packet,c,y,w,h)
+        y += 6
+    }
+    packet.push("\x1b\\")
+}
