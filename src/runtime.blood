@@ -54,6 +54,10 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
     prepare: fn(mut T, mut Canvas), draw: fn(mut T, mut Canvas), event: fn(mut T, move Input) -> Action,
     tick: fn(mut T, mut u64, u64), header: fn(T, u64, u64, bool) -> str)
     needs { Backend, std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let device = Device {}
+    Backend.start(mut device)
+    defer { Backend.finish(device) }
+    c.compute.enabled = device.acquired
     let fd = std.os.from_raw(0i32)
     defer { let _ = std.os.into_raw(move fd) }
     let saved = std.sys.Tty.raw_mode(fd)?
@@ -135,9 +139,9 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
             c.animate = false
             c.patch = rect(0.0,0.0,0.0,0.0)
             c.compute.field_ready = false
-            if c.compute.enabled {
+            if device.acquired && c.compute.enabled {
                 prepare(mut scene, mut c)
-                Backend.execute(mut c)
+                Backend.execute(mut device,mut c)
             }
             draw(mut scene, mut c)
             if patches { stream.present(c, v) }

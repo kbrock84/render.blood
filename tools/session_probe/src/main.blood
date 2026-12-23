@@ -1,0 +1,33 @@
+namespace session_probe
+
+// Run in a fresh process so no external EGL reference masks loader leaks.
+@derive(Copy)
+priv struct Probe { index: u64 }
+
+priv fn prepare(mut s: Probe, mut c: render.blood.Canvas) {
+    c.prepare_glass(render.blood.rect(5.0,5.0,20.0,20.0),render.blood.Glass { tint: 0xcc3344 })
+}
+
+impl render.blood.Application for Probe {
+    fn event(mut s: Self, input: render.blood.Event) -> render.blood.Action {
+        if input is .Key { .. } { return .Quit }
+        .Redraw
+    }
+
+    fn draw(mut s: Self, mut c: render.blood.Canvas) {
+        c.glass(render.blood.rect(5.0,5.0,20.0,20.0),render.blood.Glass { tint: 0xcc3344 })
+        if s.index == 2 { c.compute.enabled = false }
+        if s.index == 4 { c = render.blood.Canvas.create(c.width,c.height,320.0) }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } {
+    let app = render.blood.App { width: 320, height: 180 }
+    provide { render.blood.Gpu } {
+        for index in 0..8u64 {
+            let scene = Probe { index }
+            app.run_auto(mut scene,prepare) ?? return 1
+        }
+    }
+    0
+}

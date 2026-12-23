@@ -1,6 +1,8 @@
 // The only native code is the dynamically loaded EGL/GL interface. Each
 // thread may own one private context. No mapped pointer escapes to Blood.
-#define _POSIX_C_SOURCE 200809L
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <stdint.h>
 #include <stddef.h>
 
@@ -80,6 +82,7 @@ GL_FUNCS(DECL)
 typedef struct {
     Handle egl, gl, display, context;
     U previous_api, programs[3], buffers[BUFFER_COUNT];
+    int bound;
     size_t capacity[BUFFER_COUNT];
 } Device;
 static _Thread_local Device gpu;
@@ -118,20 +121,27 @@ static int current(void) {
 }
 
 void rb_stop(void) {
+    // Snapshot ownership before unbinding. A different client may have
+    // installed its own context and API since this session started.
+    int ours = current();
+    int restore = gpu.previous_api && (!gpu.bound || (ours && eglQueryAPI() == OPENGL_API));
     if (gpu.context) {
-        if (current()) eglMakeCurrent(gpu.display, NULL, NULL, NULL);
+        if (ours) eglMakeCurrent(gpu.display, NULL, NULL, NULL);
         // The unshared context owns all GL objects. The display may belong
         // to other clients or threads, so never call eglTerminate here.
         eglDestroyContext(gpu.display, gpu.context);
     }
-    if (gpu.previous_api) eglBindAPI(gpu.previous_api);
+    if (restore) eglBindAPI(gpu.previous_api);
     if (gpu.gl) dlclose(gpu.gl);
     if (gpu.egl) dlclose(gpu.egl);
     gpu = (Device){0};
 }
 
 static int open_context(void) {
-    gpu.egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
+    // Keep EGL's shared display registry alive across sessions even if
+    // this is the process's last loader handle. Otherwise each reopen
+    // can strand another driver worker pool. Still balance dlopen/close.
+    gpu.egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
     gpu.gl = dlopen("libGL.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!gpu.egl || !gpu.gl) return 0;
 #define LOAD_EGL(ret, name, ...) if (!(name = dlsym(gpu.egl, #name))) return 0;
@@ -152,6 +162,7 @@ static int open_context(void) {
     if (!eglChooseConfig(gpu.display, config_attrs, &config, 1, &count) || !count) return 0;
     gpu.context = eglCreateContext(gpu.display, config, NULL, version);
     if (!gpu.context || !eglMakeCurrent(gpu.display, NULL, NULL, gpu.context)) return 0;
+    gpu.bound = 1;
     glGenBuffers(BUFFER_COUNT, gpu.buffers);
     return !glGetError();
 }

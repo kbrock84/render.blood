@@ -1,1 +1,1 @@
-Workspace { members: [".", "examples/braki", "examples/liquid"], toolchain: "0.0.20" }
+Workspace { members: [".", "examples/braki", "examples/liquid", "tools/session_probe"], toolchain: "0.0.20" }

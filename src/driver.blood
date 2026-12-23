@@ -28,7 +28,14 @@ priv const BULK: u32 = 2
 priv const OUTPUT: u32 = 3
 priv const STAGING: u32 = 4
 
+// Host-owned for the full terminal session. A draw callback may reset
+// or replace its canvas without surrendering the driver's cleanup guard.
 priv struct Device {
+    acquired: bool = false
+    debug: bool = false
+    failed: bool = false
+    fields: u64 = 0
+    batches: u64 = 0
     capacity: Vec<u64> = []
     packed: Vec<f32> = []
     pixels: Vec<u8> = []
@@ -42,51 +49,50 @@ priv fn hardware(name: str) -> bool {
     true
 }
 
-priv fn open_device(mut b: ComputeBatch) needs { Gpu, std.sys.Env, std.sys.Stdio } {
-    b.debug = (std.sys.Env.var("RENDER_GPU_DEBUG") ?? "") == "1"
+priv fn open_device(mut d: Device) needs { Gpu, std.sys.Env, std.sys.Stdio } {
+    d.debug = (std.sys.Env.var("RENDER_GPU_DEBUG") ?? "") == "1"
     let cpu = (std.sys.Env.var("RENDER_BACKEND") ?? "") == "cpu"
     let software = std.sys.Env.var("LIBGL_ALWAYS_SOFTWARE") ?? ""
     if !cpu && software != "1" && software != "true" && Gpu.start() == 0 {
         let bytes = Vec.zeroed_u8(1024)
         let n = Gpu.renderer(mut bytes.items.slice_mut(0,1024))
         let name = std.text.from_utf8_lossy(bytes.view_of()[0..n])
-        let trace = if b.debug { 1i32 } else { 0i32 }
+        let trace = if d.debug { 1i32 } else { 0i32 }
         if hardware(name) && Gpu.program(BUILD,trace) == 0 &&
             Gpu.program(SHADE,trace) == 0 && Gpu.program(GLASS,trace) == 0 {
-            b.device.capacity = Vec.filled<u64>(5,0)
-            if b.debug { std.sys.Stdio.eprintln("render.blood backend: GPU $name") }
-            b.enabled = true
+            d.capacity = Vec.filled<u64>(5,0)
+            if d.debug { std.sys.Stdio.eprintln("render.blood backend: GPU $name") }
+            d.acquired = true
             return
         }
         Gpu.stop()
     }
-    if b.debug {
+    if d.debug {
         let reason = if cpu { "requested" } else { "hardware unavailable" }
         std.sys.Stdio.eprintln("render.blood backend: CPU ($reason)")
     }
 }
 
-priv fn finish_device(b: ComputeBatch) needs { Gpu, std.sys.Stdio } {
-    if b.enabled { Gpu.stop() }
-    if b.debug && (b.enabled || b.failed) {
-        let fields = b.fields
-        let panels = b.batches
-        let failed = if b.failed { 1i32 } else { 0i32 }
+priv fn finish_device(d: Device) needs { Gpu, std.sys.Stdio } {
+    if d.acquired { Gpu.stop() }
+    if d.debug && (d.acquired || d.failed) {
+        let fields = d.fields
+        let panels = d.batches
+        let failed = if d.failed { 1i32 } else { 0i32 }
         std.sys.Stdio.eprintln("render.blood frames: field=$fields glass=$panels failed=$failed")
     }
 }
 
-priv fn fail_device(mut b: ComputeBatch) needs { Gpu } {
-    Gpu.stop()
-    b.enabled = false
-    b.failed = true
-    b.ready = false
-    b.device = Device {}
-    b.rgba = []
-    b.tiles = []
-    b.panels = []
-    b.samples = []
-    b.area = 0
+priv fn fail_device(mut d: Device, mut b: ComputeBatch) needs { Gpu } {
+    if d.acquired { Gpu.stop() }
+    d.acquired = false
+    d.failed = true
+    d.capacity = []
+    d.packed = []
+    d.pixels = []
+    // A field can have completed before a glass batch fails.
+    let complete = b.field_ready
+    b = ComputeBatch { field_ready: complete }
 }
 
 priv fn Device.reserve(mut d: Device, slot: u32, bytes: u64) -> bool needs { Gpu } {
@@ -152,16 +158,16 @@ priv fn draw_field(mut d: Device, samples: [f64], w: u64, h: u64, mut rgb: [u8])
 }
 
 // One disjoint region per tile and a single readback for the whole batch.
-priv fn draw_glass(mut b: ComputeBatch) -> bool needs { Gpu } {
+priv fn draw_glass(mut d: Device, mut b: ComputeBatch) -> bool needs { Gpu } {
     let bytes = b.area*4
-    if !b.device.output(bytes) { return false }
+    if !d.output(bytes) { return false }
     for i in 0..b.tiles.len() {
         let crop = b.tiles[i].crop
         let x = ((crop.w+15)/16).to_u32()
         let y = ((crop.h+15)/16).to_u32()
-        b.device.packed.clear()
-        for j in 0..TILE_WIDTH { b.device.packed.push(b.panels[i*TILE_WIDTH+j].to_f32()) }
-        if Gpu.dispatch(GLASS,x,y,[(crop.offset/4).to_i32()],b.device.packed.view_of()) != 0 { return false }
+        d.packed.clear()
+        for j in 0..TILE_WIDTH { d.packed.push(b.panels[i*TILE_WIDTH+j].to_f32()) }
+        if Gpu.dispatch(GLASS,x,y,[(crop.offset/4).to_i32()],d.packed.view_of()) != 0 { return false }
     }
     if b.rgba.len() < bytes { b.rgba = Vec.zeroed_u8(bytes) }
     Gpu.read(mut b.rgba.items.slice_mut(0,bytes)) == 0

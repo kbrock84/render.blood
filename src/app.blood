@@ -129,8 +129,6 @@ pub fn App.play<T: Simulation>(app: App, mut scene: T)
 pub fn App.run_auto<T: Application>(app: App, mut scene: T, prepare: fn(mut T, mut Canvas))
     needs { Gpu, std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let c = app.canvas()
-    open_device(mut c.compute)
-    defer { finish_device(c.compute) }
     provide { Hardware } {
         drive(mut scene, mut c, true, prepare, app_draw<T>, app_event<T>, idle<T>, no_hud<T>)?
     }
@@ -139,8 +137,6 @@ pub fn App.run_auto<T: Application>(app: App, mut scene: T, prepare: fn(mut T, m
 pub fn App.play_auto<T: Simulation>(app: App, mut scene: T, prepare: fn(mut T, mut Canvas))
     needs { Gpu, std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let c = app.canvas()
-    open_device(mut c.compute)
-    defer { finish_device(c.compute) }
     provide { Hardware } {
         drive(mut scene, mut c, false, prepare, sim_draw<T>, sim_event<T>, step_simulation<T>, sim_hud<T>)?
     }

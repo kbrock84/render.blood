@@ -37,6 +37,8 @@ Liquid and Braki automatically try an offscreen OpenGL 4.3 compute context throu
 
 If the calling thread already has a current EGL context, the renderer leaves it bound and uses the CPU. Missing drivers, software rasterizers and shader failures also select the CPU. A failed dispatch or readback immediately releases the private context and buffers. The app repaints the affected work on the CPU and stays there for the session. Both backends require a Kitty graphics terminal to display frames.
 
+The terminal host owns each GPU session, so replacing the canvas or disabling compute in a callback still releases the private context at exit. On Linux the EGL loader stays resident for the lifetime of the process so later sessions reuse the shared display. If another client takes over the thread, shutdown preserves its context and selected graphics API.
+
 From the repository root after building, try
 
 ```sh
@@ -199,7 +201,7 @@ The runtime calls `prepare(mut scene, mut canvas)` before drawing while accelera
 
 The field and the glass batch each have an 8,294,400 pixel budget. Larger fields and excess panels use the CPU. The shader sources are embedded so installed apps can run from any directory. After editing `gpu/*.glsl`, run `python3 tools/shaders.py` and commit the regenerated header.
 
-After building both examples on Linux or WSL, run `python3 tools/check_backend.py` to compare decoded Kitty frames with forced CPU rendering and automatic fallback. Add `--require-gpu` to require successful hardware submissions for both examples. Run `python3 tools/test_backend.py -v` for EGL coexistence and optimized Python regression tests. The EGL test uses a C compiler and skips if a surfaceless OpenGL 4.3 context is unavailable.
+After building both examples on Linux or WSL, run `python3 tools/check_backend.py` to compare decoded Kitty frames with forced CPU rendering and automatic fallback. Add `--require-gpu` to require successful hardware submissions for both examples. Run `python3 tools/test_backend.py -v` to test EGL coexistence, repeated sessions and GPU verification under optimized Python. The [session probe](tools/session_probe/src/main.blood) opens eight sessions in one process and the test checks thread and file descriptor counts after warmup. The EGL coexistence test uses a C compiler and skips if a surfaceless OpenGL 4.3 context is unavailable.
 
 ## Check the library and examples
 

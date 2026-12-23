@@ -23,10 +23,11 @@ test "queued spray samples match the accumulated scaled field" {
 
 test "oversized fields use CPU for one frame and clear the queue" {
     let c = Canvas.create(32,32,32.0)
+    let device = Device { acquired: true }
     c.compute.enabled = true
     c.prepare_field(0x010204,0.41,test_material())
     for i in 0..270u64 { c.field_sample(xy(i.to_f64(),16.0),3.0,1.0) }
-    provide { Gpu } { submit(mut c) }
+    provide { Gpu } { submit(mut device,mut c) }
     assert c.compute.enabled && !c.compute.field_ready && c.compute.samples.is_empty()
 }
 
@@ -34,12 +35,13 @@ test "loss of a device invalidates tiles and allows immediate CPU painting" {
     let c = Canvas.create(64,48,64.0)
     let r = rect(-2.0,4.0,25.0,20.0)
     let style = Glass { tint: 0xf52030, focus: 1.0 }
+    let device = Device { acquired: true }
     c.compute.enabled = true
     c.prepare_glass(r,style)
     assert c.compute.area > 0 && c.compute.tiles[0].crop.x == 0
     provide { Gpu } {
         Gpu.stop()
-        submit(mut c)
+        submit(mut device,mut c)
     }
     assert !c.compute.enabled && !c.compute.ready && c.compute.area == 0
     c.glass(r,style)
@@ -48,21 +50,22 @@ test "loss of a device invalidates tiles and allows immediate CPU painting" {
 
 test "a failed dispatch drops both staging buffers and disables retries" {
     let c = Canvas.create(64,48,64.0)
+    let device = Device { acquired: true }
     c.compute.enabled = true
-    c.compute.fields = 3
-    c.compute.batches = 7
-    c.compute.device.capacity = Vec.filled<u64>(5,64*48*4)
-    c.compute.device.pixels = Vec.zeroed_u8(64*48*4)
+    device.fields = 3
+    device.batches = 7
+    device.capacity = Vec.filled<u64>(5,64*48*4)
+    device.pixels = Vec.zeroed_u8(64*48*4)
     c.compute.rgba = Vec.zeroed_u8(64*48*4)
     c.prepare_glass(rect(3.0,4.0,23.0,17.0),Glass { tint: 0x55cc33 })
     provide { Gpu } {
         Gpu.stop()
-        submit(mut c)
-        submit(mut c)
+        submit(mut device,mut c)
+        submit(mut device,mut c)
     }
-    assert c.compute.failed && !c.compute.enabled && !c.compute.ready
-    assert c.compute.fields == 3 && c.compute.batches == 7
-    assert c.compute.device.capacity.is_empty() && c.compute.device.pixels.is_empty()
+    assert device.failed && !device.acquired && !c.compute.enabled && !c.compute.ready
+    assert device.fields == 3 && device.batches == 7
+    assert device.capacity.is_empty() && device.pixels.is_empty()
     assert c.compute.rgba.is_empty() && c.compute.tiles.is_empty()
     assert c.compute.panels.is_empty() && c.compute.area == 0
 }

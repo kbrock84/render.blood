@@ -1,13 +1,19 @@
 namespace render.blood
 
 priv service Backend {
-    fn execute(mut c: Canvas);
+    fn start(mut d: Device);
+    fn execute(mut d: Device, mut c: Canvas);
+    fn finish(d: Device);
 }
 priv layer Software: Backend {
-    fn execute(mut c: Canvas) {}
+    fn start(mut d: Device) {}
+    fn execute(mut d: Device, mut c: Canvas) {}
+    fn finish(d: Device) {}
 }
-priv layer Hardware: Backend needs { Gpu } {
-    fn execute(mut c: Canvas) { submit(mut c) }
+priv layer Hardware: Backend needs { Gpu, std.sys.Env, std.sys.Stdio } {
+    fn start(mut d: Device) { open_device(mut d) }
+    fn execute(mut d: Device, mut c: Canvas) { submit(mut d,mut c) }
+    fn finish(d: Device) { finish_device(d) }
 }
 
 priv fn skip_prepare<T>(mut s: T, mut c: Canvas) {}
@@ -31,11 +37,6 @@ priv struct Region {
 pub struct ComputeBatch {
     enabled: bool = false
     field_ready: bool = false
-    priv device: Device = Device {}
-    priv debug: bool = false
-    priv failed: bool = false
-    priv fields: u64 = 0
-    priv batches: u64 = 0
     priv samples: Vec<f64> = []
     priv panels: Vec<f64> = []
     priv tiles: Vec<Tile> = []
@@ -46,25 +47,25 @@ pub struct ComputeBatch {
 
 // Return the same frame to the ordinary CPU draw callback on any device
 // error. Do not keep retrying a failed device on every animation tick.
-priv fn submit(mut c: Canvas) needs { Gpu } {
-    if !c.compute.enabled { return }
+priv fn submit(mut d: Device, mut c: Canvas) needs { Gpu } {
+    if !d.acquired || !c.compute.enabled { return }
     let samples = c.compute.samples.view_of()
     if supported_field(samples,c.width,c.height) {
-        if !draw_field(mut c.compute.device,samples,c.width,c.height,mut c.rgb.items.slice_mut(0,c.rgb.len())) {
-            fail_device(mut c.compute)
+        if !draw_field(mut d,samples,c.width,c.height,mut c.rgb.items.slice_mut(0,c.rgb.len())) {
+            fail_device(mut d,mut c.compute)
             return
         }
         c.compute.field_ready = true
-        c.compute.fields += 1
+        d.fields += 1
     }
     c.compute.samples.clear()
     if c.compute.area > 0 && supported(c.compute.panels.view_of()) {
-        if !draw_glass(mut c.compute) {
-            fail_device(mut c.compute)
+        if !draw_glass(mut d,mut c.compute) {
+            fail_device(mut d,mut c.compute)
             return
         }
         c.compute.ready = true
-        c.compute.batches += 1
+        d.batches += 1
     }
     c.compute.panels.clear()
     c.compute.area = 0
