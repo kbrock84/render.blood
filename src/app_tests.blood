@@ -1,0 +1,206 @@
+namespace render.blood
+
+test "typed events preserve modifiers, repeat, scroll, buttons and coordinates" {
+    let key = typed(.Key { code: terminal.KEY_LEFT, mods: terminal.MOD_SHIFT | terminal.MOD_CTRL, repeated: true })
+    assert key is .Key { key: .Left, mods, repeated } && mods.shift && mods.ctrl && !mods.alt && repeated
+    assert decode_key(233) == .Char(233)
+    assert decode_key(terminal.KEY_F1) is .Other(_)
+    let p = typed(.Pointer { pos: xy(1.5, 2.5), kind: terminal.MOUSE_DRAG, button: 2, mods: terminal.MOD_ALT })
+    assert p is .Pointer { kind: .Drag, button: .Right, pos, mods } && pos.x == 1.5 && pos.y == 2.5 && mods.alt
+    let wheel = typed(.Pointer { pos: xy(1.0, 2.0), kind: terminal.MOUSE_SCROLL_UP, button: 0, mods: 0 })
+    assert wheel is .Pointer { kind: .ScrollUp, .. }
+}
+
+@derive(Copy)
+priv struct Probe { width: u64 = 0 }
+impl Application for Probe {
+    fn draw(mut s: Self, mut c: Canvas) {}
+    fn event(mut s: Self, input: Event) -> Action {
+        if input is .Resize { width, .. } { s.width = width; return .Redraw }
+        if input is .Pointer { .. } { return .Quit }
+        .Ignore
+    }
+}
+
+test "ignored input cannot cancel a scheduled draw and pointer input can exit" {
+    let s = Probe {}
+    let redraw = false
+    assert !dispatch(mut s, app_event<Probe>, .Key { code: 'a', mods: 0, repeated: false }, mut redraw)
+    assert !redraw
+    assert !dispatch(mut s, app_event<Probe>, .Resize { width: 800, height: 450 }, mut redraw)
+    assert redraw && s.width == 800
+    assert !dispatch(mut s, app_event<Probe>, .Key { code: 'a', mods: 0, repeated: true }, mut redraw)
+    assert redraw
+    assert dispatch(mut s, app_event<Probe>, .Pointer { pos: xy(5.0,6.0), kind: terminal.MOUSE_PRESS, button: 0, mods: 0 }, mut redraw)
+}
+
+test "tweens request frames until their final value" {
+    let c = Canvas.create(8,4,8.0)
+    assert c.tween(1,400) == 0.0 && c.animate
+    c.frame_ns = 100000000
+    assert c.tween(0,400,.Linear) == 0.25
+    assert c.tween(0,400) == 0.15625
+    c.animate = false
+    assert c.tween(0,0) == 1.0 && !c.animate
+    c.frame_ns = 400000000
+    assert c.tween(0,400) == 1.0 && !c.animate
+}
+
+priv fn background_test(mut c: Canvas, base: u32, target: bool) {
+    c.background(base)
+    if target { c.pixel(6,5,pigment(0xff0000),1.0) }
+}
+
+test "cached transitions preserve static pixels and invalidate on resize" {
+    let c = Canvas.create(20,10,20.0)
+    c.cached(0u32, background_test, true, 0.0)
+    c.damage(rect(1.0,1.0,3.0,3.0))
+    assert c.patch.w == 0.0
+    c.cached(0u32, background_test, false, 0.5)
+    let i = (20*5+6)*3
+    assert c.rgb[i] == 128 && c.rgb[i+1] == 0 && c.patch.contains(xy(6.0,5.0))
+    c.damage(rect(15.0,7.0,2.0,2.0))
+    assert c.patch.contains(xy(16.0,8.0)) && c.patch.contains(xy(6.0,5.0))
+    c.cached(0u32, background_test, false)
+    assert c.rgb[i] == 255 && c.patch.w == 0.0
+    c.rgb[0] = 64
+    c.cached(0u32, background_test, false)
+    assert c.rgb[0] == 0 && c.rgb[i] == 255
+    c.width = 10
+    c.height = 20
+    c.cached(0x00ff00u32, background_test, false)
+    assert c.rgb[1] == 255 && c.rgb[i] == 0
+}
+
+test "text uses Unicode scalars, wraps at word boundaries and clips to the box" {
+    let font = default_font()
+    assert font.measure("é",20.0) != font.measure("?",20.0)
+    assert font.measure("🚀",20.0) == font.measure("?",20.0)
+    let style = TextStyle { height: 18.0, align: .Center, wrap: true }
+    assert line_end(font, "é abc", 0, font.measure("é a",18.0)+0.1, style) == 2
+    assert line_end(font, "éé", 0, 1.0, style) == 2
+    let c = Canvas.create(60,60,60.0)
+    c.text_box(font,rect(15.0,10.0,30.0,28.0),"ééééééééé",style)
+    let first = false
+    let second = false
+    for y in 0..60u64 {
+        for x in 0..60u64 {
+            if c.rgb[(y*60+x)*3] == 0 { continue }
+            assert x >= 15 && x < 45 && y >= 10 && y < 38
+            if y < 28 { first = true } else { second = true }
+        }
+    }
+    assert first && second
+}
+
+@derive(Copy)
+priv struct OldEditor { x: f64 = 0.0 }
+impl UiScene for OldEditor {
+    fn draw_ui(mut scene: Self, mut target: Canvas) {}
+    fn key_ui(mut scene: Self, key: u32) -> bool { key == 'q' }
+    fn pointer_ui(mut scene: Self, pos: V2, kind: u8, button: u8) -> bool {
+        scene.x = pos.x
+        kind == terminal.MOUSE_PRESS && button == 0
+    }
+}
+
+test "original UI callbacks retain their distinct boolean conventions" {
+    let s = OldEditor {}
+    assert ui_event(mut s, .Key { code: 'q', mods: 0, repeated: false }) is .Quit
+    assert ui_event(mut s, .Key { code: 'x', mods: 0, repeated: false }) is .Redraw
+    assert ui_event(mut s, .Pointer { pos: xy(33.0,4.0), kind: terminal.MOUSE_PRESS, button: 0, mods: 0 }) is .Redraw
+    assert s.x == 33.0
+    assert ui_event(mut s, .Pointer { pos: xy(3.0,4.0), kind: terminal.MOUSE_RELEASE, button: 0, mods: 0 }) is .Ignore
+}
+
+priv fn check_clipped_line(font: OutlineFont, align: Align, text: str, height: f64, width: f64) {
+    let c = Canvas.create(160,80,160.0)
+    let clip = rect(40.0,20.0,width,40.0)
+    c.text_box(font,clip,text,TextStyle { align, height })
+    let lit = false
+    for y in 0..c.height {
+        for x in 0..c.width {
+            if c.rgb[(y*c.width+x)*3] == 0 { continue }
+            assert clip.contains(xy(x.to_f64(),y.to_f64()))
+            lit = true
+        }
+    }
+    assert lit
+}
+
+test "unwrapped overflow and a glyph wider than its box clip without stalling" {
+    let font = default_font()
+    check_clipped_line(font,.Left,"Hello, world",20.0,25.0)
+    check_clipped_line(font,.Center,"This is a long line of text",18.0,80.0)
+    check_clipped_line(font,.Right,"Run tests",24.0,30.0)
+    check_clipped_line(font,.Center,"W",40.0,8.0)
+}
+
+test "panning a label off the left edge preserves the visible suffix" {
+    let font = default_font()
+    let full = Canvas.create(210,80,210.0)
+    let panned = Canvas.create(160,80,160.0)
+    full.label(font,xy(0.0,12.0),"Run tests",24.0,0xffffff)
+    panned.label(font,xy(-50.0,12.0),"Run tests",24.0,0xffffff)
+    let lit = false
+    for y in 0..panned.height {
+        for x in 0..panned.width {
+            let value = panned.rgb[(y*panned.width+x)*3]
+            assert value == full.rgb[(y*full.width+x+50)*3]
+            if value != 0 { lit = true }
+        }
+    }
+    assert lit
+}
+
+// Use an exact channel count so both sides of the nine-byte crossover
+// are covered, including a change that stops in the middle of a pixel.
+priv fn paint_channels(mut c: Canvas, count: u64, target: bool) {
+    c.background(0x000000)
+    if target {
+        for i in 0..count { c.rgb[i] = 255 }
+    }
+}
+
+test "fade storage switches at the RGB budget and releases both forms" {
+    let c = Canvas.create(12,6,12.0)
+    let limit = c.rgb.len()/9
+    for count in [0u64, limit, limit+1, c.rgb.len()] {
+        c.cached(count,paint_channels,true,0.0)
+        c.cached(count,paint_channels,false,0.25)
+        assert c.cache.changes.len()*8+c.cache.previous.len() <= c.rgb.len()
+        if count <= limit {
+            assert c.cache.changes.len() == count && c.cache.previous.len() == count
+        } else {
+            assert c.cache.changes.is_empty() && c.cache.previous.len() == c.rgb.len()
+        }
+        if count > 0 { assert c.rgb[0] == 64 && c.patch.contains(xy(0.0,0.0)) }
+        if count == limit+1 { assert !c.patch.contains(xy(11.0,5.0)) }
+        c.background(0xabcdef)
+        c.cached(count,paint_channels,false,0.75)
+        for k in 0..c.rgb.len() {
+            if k < count { assert c.rgb[k] == 191 } else { assert c.rgb[k] == 0 }
+        }
+        c.cached(count,paint_channels,false)
+        assert c.cache.previous.is_empty() && c.cache.changes.is_empty() && !c.cache.target
+        assert c.patch.w == 0.0
+        c.background(0xabcdef)
+        c.cached(count,paint_channels,false)
+        for k in 0..c.rgb.len() {
+            if k < count { assert c.rgb[k] == 255 } else { assert c.rgb[k] == 0 }
+        }
+    }
+}
+
+test "a restarted fade drops the old endpoint and can skip straight to completion" {
+    let c = Canvas.create(20,10,20.0)
+    let all = c.rgb.len()
+    c.cached(all,paint_channels,true,0.0)
+    c.cached(all,paint_channels,false,0.5)
+    assert c.cache.previous.len() == all
+    c.cached(1u64,paint_channels,true,0.0)
+    assert c.cache.previous.is_empty() && c.cache.changes.is_empty()
+    c.cached(1u64,paint_channels,false)
+    assert c.rgb[0] == 255 && c.rgb[1] == 0 && c.cache.pixels[0] == 255
+    assert c.cache.previous.is_empty() && c.cache.changes.is_empty()
+}

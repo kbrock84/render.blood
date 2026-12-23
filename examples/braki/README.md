@@ -53,7 +53,7 @@ If moving lights leave artifacts on a terminal with limited image layering, try 
 | Code | T to switch views, wheel or up/down to scroll |
 | Cancel or quit | Esc cancels, Q quits outside text entry, Ctrl-C exits at any time |
 
-Labels support up to 24 printable ASCII characters. The editor excludes brackets, the vertical bar, double quotes and backslashes to keep labels inside one Braki field. Connectors follow simple orthogonal paths and can cross other blocks.
+Labels support up to 24 Unicode scalars. The editor excludes brackets, the vertical bar, double quotes and backslashes to keep labels inside one Braki field. Connectors follow simple orthogonal paths and can cross other blocks.
 
 ## Development
 
@@ -61,11 +61,11 @@ Labels support up to 24 printable ASCII characters. The editor excludes brackets
 - [Input](src/input.blood) handles editing and hit testing.
 - [Drawing](src/drawing.blood) paints the glass cards, icons and routed wires.
 - [Routes](src/routes.blood) uses one path for drawing, hit testing and animated lights.
-- [Motion](src/motion.blood) handles hover transitions and caches stationary pixels.
+- [Motion](src/motion.blood) uses the renderer to tween hover transitions and cache stationary pixels.
 - [Editor](src/editor.blood) draws the workspace and generates the code view.
 
 Run `blood test` for the workspace tests. After building, `python3 smoke.py` checks the actual terminal stream, mouse input, idle behavior, resizing and terminal cleanup using only the Python standard library.
 
 Compare `python3 smoke.py` and `python3 smoke.py --full` after a release build. Both measure a one-second hover on the decision node after the transition, at 2015 × 1131. The numbers describe bytes and frames submitted through a Linux PTY. Display refresh and terminal composition are outside the measurement.
 
-The bundled ASCII outline set is derived from Lato Bold under the [SIL Open Font License](OFL.txt). To regenerate it, run `python3 atlas.py` with fontTools and Debian's `fonts-lato` installed. Neither is required to build or run the sample.
+[App.run](src/main.blood) delivers typed events to the editor. The shared [default font](../../OFL.txt) includes Latin-1, ASCII and selected symbols. Other characters use a question mark. See [text rendering](../../README.md#text) for custom fonts.

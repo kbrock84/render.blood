@@ -36,12 +36,6 @@ pub struct Board {
     since: u64 = 0
     dirty: bool = true
     still: bool = false
-    cache: Vec<u8> = []
-    cached_width: u64 = 0
-    transition: bool = false
-    progress: f64 = 0.0
-    changes: Vec<u64> = []
-    previous: Vec<u8> = []
 }
 
 priv fn block_name(k: u64) -> str {
@@ -63,7 +57,7 @@ pub fn Board.insert(mut s: Board, pos: render.blood.V2, kind: u64, name: str) {
 }
 
 priv fn pipeline() -> Board {
-    let s = Board { font: atlas(), view: render.blood.View2D { offset: pt(0.0, 0.0) }, last: center() }
+    let s = Board { font: render.blood.default_font(), view: render.blood.View2D { offset: pt(0.0, 0.0) }, last: center() }
     s.insert(pt(750.0, 161.0), 0, "Release version")
     s.insert(pt(478.0, 308.0), 1, "Run tests")
     s.insert(pt(750.0, 308.0), 2, "Review code")

@@ -6,13 +6,18 @@ priv const ENTER_STAGE: str = "\x1b[?1049h\x1b[?25l\x1b[?1006h\x1b[?1003h"
 priv const LEAVE_STAGE: str = "\x1b[?1003l\x1b[?1006l\x1b[0m\x1b[?25h\x1b[?1049l"
 
 priv fn hud<T: GraphicScene>(scene: T, w: u64, h: u64, paused: bool) -> str {
-    let title = scene.title_scene()
+    format_hud(Status { title: scene.title_scene(), controls: scene.controls_scene(w < 87),
+        details: scene.details_scene(w < 66) }, w, h, paused)
+}
+
+priv fn format_hud(status: Status, w: u64, h: u64, paused: bool) -> str {
+    let title = status.title
     let state = if paused { "PAUSED" } else { "LIVE" }
-    let keys = scene.controls_scene(w < 87)
+    let keys = status.controls
     let left = 1 + (w - std.num.min(w, keys.len())) / 2
     let row = h - 1
     let header = if w >= 58 { "  render.blood    /    $title     $state" } else { "  render.blood    $state    q quit" }
-    let footer = scene.details_scene(w < 66)
+    let footer = status.details
     let x = 1 + (w - std.num.min(w, footer.len())) / 2
     let top = "\x1b[H\x1b[2K\x1b[38;2;255;68;92m$header"
     let bottom = "\x1b[${row};${left}H\x1b[2K\x1b[38;2;251;225;214m$keys"
@@ -23,23 +28,28 @@ priv fn hud<T: GraphicScene>(scene: T, w: u64, h: u64, paused: bool) -> str {
 // frames. No repeated writes while paused or when the viewport is too small.
 pub fn run_graphics<T: GraphicScene>(mut scene: T, mut c: Canvas)
     needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    drive(mut scene, mut c, false, draw_frame<T>, graphics_key<T>, graphics_pointer<T>, simulate<T>, hud<T>)?
+    drive(mut scene, mut c, false, draw_frame<T>, graphics_event<T>, simulate<T>, hud<T>)?
 }
 
 priv fn draw_frame<T: GraphicScene>(mut s: T, mut c: Canvas) { s.draw_scene(mut c) }
-priv fn graphics_key<T: GraphicScene>(mut s: T, key: u32) -> bool {
-    if key == 'q' || key == 27 { return true }
-    s.key_scene(key)
-    false
+priv fn graphics_event<T: GraphicScene>(mut s: T, move input: Input) -> Action {
+    if input is .Key { code, .. } {
+        if code == 'q' || code == 27 { return .Quit }
+        s.key_scene(code)
+    } else if input is .Pointer { pos, kind, button, .. } {
+        s.pointer_scene(pos, kind, button)
+    }
+    .Redraw
 }
-priv fn graphics_pointer<T: GraphicScene>(mut s: T, x: f64, y: f64, kind: u8, button: u8) -> bool {
-    s.pointer_scene(xy(x, y), kind, button)
-    true
+
+priv fn dispatch<T>(mut scene: T, event: fn(mut T, move Input) -> Action, move input: Input, mut redraw: bool) -> bool {
+    let action = event(mut scene, move input)
+    if action is .Redraw { redraw = true }
+    action is .Quit
 }
 
 priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
-    draw: fn(mut T, mut Canvas), key: fn(mut T, u32) -> bool,
-    pointer: fn(mut T, f64, f64, u8, u8) -> bool,
+    draw: fn(mut T, mut Canvas), event: fn(mut T, move Input) -> Action,
     tick: fn(mut T, mut u64, u64), header: fn(T, u64, u64, bool) -> str)
     needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let fd = std.os.from_raw(0i32)
@@ -70,6 +80,7 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
     let old_px = 0u16
     let old_py = 0u16
     let caption = ""
+    let resized = true
     loop {
         let size = std.sys.Tty.winsize(fd)?
         let w = size.cols.to_u64()
@@ -87,6 +98,7 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
         let now = std.perf.now_ns()
         if changed || measured {
             measured = false
+            resized = true
             let remove = stream.erase()
             std.sys.Stdio.write_out("$remove$CLEAR_STAGE")?
             old_w = w
@@ -112,6 +124,10 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
                 caption = next
             }
             if ui { resize_ui(mut c, bounds, v, cell) }
+            if resized {
+                resized = false
+                if dispatch(mut scene, event, .Resize { width: c.width, height: c.height }, mut redraw) { return }
+            }
             c.frame_ns = now
             c.animate = false
             c.patch = rect(0.0,0.0,0.0,0.0)
@@ -138,15 +154,19 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
             if ev is .None { break }
             if ev is .Key { code, kind, mods, .. } && kind != terminal.KEY_RELEASE {
                 if mods & terminal.MOD_CTRL != 0 && code == 'c' { return }
-                if !ui && code == 'p' { paused = !paused; last = std.perf.now_ns() }
-                else if key(mut scene, code) { return }
-                redraw = true
-            } else if ev is .Mouse { col, row, kind, button, sub_x, sub_y, .. } && active {
+                if !ui && code == 'p' {
+                    paused = !paused
+                    last = std.perf.now_ns()
+                    redraw = true
+                    continue
+                }
+                if dispatch(mut scene, event, .Key { code, mods, repeated: kind == terminal.KEY_REPEAT }, mut redraw) { return }
+            } else if ev is .Mouse { col, row, kind, button, mods, sub_x, sub_y, .. } && active {
                 let x = col.to_f64() + sub_x.to_f64() / 256.0
                 let y = row.to_f64() + sub_y.to_f64() / 256.0
                 let extent = xy(c.width.to_f64() / c.scale, c.height.to_f64() / c.scale)
                 let pos = v.map_pointer(x, y, extent)
-                if pointer(mut scene, pos.x, pos.y, kind, button) { redraw = true }
+                if dispatch(mut scene, event, .Pointer { pos, kind, button, mods }, mut redraw) { return }
             } else if ev is .Unknown { span } && queried {
                 let off = span.off.to_u64()
                 let end = off + span.len.to_u64()

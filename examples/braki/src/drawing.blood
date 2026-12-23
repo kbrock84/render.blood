@@ -10,8 +10,7 @@ priv fn inset(r: render.blood.Rect, d: f64) -> render.blood.Rect {
 }
 
 priv fn centered(mut c: render.blood.Canvas, s: Board, r: render.blood.Rect, t: str, h: f64, color: u32) {
-    let x = r.x + (r.w - s.font.measure(t, h)) * 0.5
-    c.label(s.font, pt(x, r.y + (r.h - h) * 0.5), t, h, color)
+    c.text_box(s.font, r, t, render.blood.TextStyle { height: h, color, align: .Center })
 }
 
 priv fn icon(mut c: render.blood.Canvas, p: render.blood.V2, z: f64, k: u64) {

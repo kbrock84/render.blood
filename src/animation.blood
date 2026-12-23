@@ -1,0 +1,148 @@
+namespace render.blood
+
+@derive(Copy)
+pub enum Ease { Linear, EaseInOut }
+
+/// Sample a transition on the animation clock, requesting frames until complete.
+pub fn Canvas.tween(mut c: Canvas, start_ns: u64, duration_ms: u64, ease: Ease = Ease.EaseInOut) -> f64 {
+    if duration_ms == 0 { return 1.0 }
+    let elapsed = std.num.max(c.frame_ns, start_ns) - start_ns
+    let t = unit_value(elapsed.to_f64() / (duration_ms.to_f64() * 1000000.0))
+    if t < 1.0 { c.animate = true }
+    if ease is .Linear { t } else { t*t*(3.0-2.0*t) }
+}
+
+/// One retained background per canvas. The caller owns its invalidation policy.
+pub struct FrameCache {
+    width: u64 = 0
+    scale: f64 = 0.0
+    pixels: Vec<u8> = []
+    // Sparse fades store (channel index, old value) pairs. Dense fades
+    // retain the old RGB buffer in previous and leave changes empty.
+    changes: Vec<u64> = []
+    previous: Vec<u8> = []
+    start: f64 = 1.0
+    target: bool = false
+    bounds: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    rebase: bool = false
+}
+
+/// Extend the overlay to include another logical rectangle.
+pub fn Canvas.damage(mut c: Canvas, r: Rect) {
+    if c.cache.rebase || r.w <= 0.0 || r.h <= 0.0 { return }
+    let old = c.patch
+    if old.w <= 0.0 || old.h <= 0.0 { c.patch = r; return }
+    let x = old.x.min(r.x)
+    let y = old.y.min(r.y)
+    c.patch = rect(x, y, (old.x+old.w).max(r.x+r.w)-x, (old.y+old.h).max(r.y+r.h)-y)
+}
+
+// Reuse the destination when restoring a cached layer or repainting at
+// the same resolution. A fresh clone would temporarily add another frame.
+priv fn copy_frame(mut dest: Vec<u8>, src: Vec<u8>) {
+    if dest.len() != src.len() { dest = src.clone(); return }
+    std.buf.copy_from_slice<u8>(mut dest.items, 0, src.view_of(), 0, src.len())
+}
+
+priv fn release_transition(mut cache: FrameCache) {
+    // Discard the allocations too. Clearing the lengths retains their capacity.
+    cache.changes = []
+    cache.previous = []
+    cache.target = false
+    cache.bounds = rect(0.0,0.0,0.0,0.0)
+}
+
+// Count before allocating. A sparse entry costs eight bytes of index plus
+// one byte of color. Never build a large index list just to throw it away.
+priv fn capture_target(mut c: Canvas) {
+    let left = c.width
+    let right = 0u64
+    let top = c.height
+    let bottom = 0u64
+    let count = 0u64
+    let stride = c.width*3
+    for y in 0..c.height {
+        let row = y*stride
+        for x in 0..stride {
+            if c.rgb[row+x] == c.cache.pixels[row+x] { continue }
+            count += 1
+            left = std.num.min(left, x/3)
+            right = std.num.max(right, x/3)
+            top = std.num.min(top, y)
+            bottom = y
+        }
+    }
+    if count > 0 {
+        // Pad by one pixel to tolerate rounding at cell edges.
+        c.cache.bounds = rect((left.to_f64()-1.0)/c.scale, (top.to_f64()-1.0)/c.scale,
+            (right-left+3).to_f64()/c.scale, (bottom-top+3).to_f64()/c.scale)
+    }
+    if count > c.rgb.len()/9 {
+        c.cache.previous = std.mem.replace(mut c.cache.pixels, c.rgb.clone())
+    } else if count > 0 {
+        c.cache.changes = Vec.with_capacity<u64>(count)
+        c.cache.previous = Vec.with_capacity<u8>(count)
+        for y in top..bottom+1 {
+            let row = y*stride
+            for i in (row+left*3)..(row+(right+1)*3) {
+                if c.rgb[i] == c.cache.pixels[i] { continue }
+                c.cache.changes.push(i)
+                c.cache.previous.push(c.cache.pixels[i])
+                c.cache.pixels[i] = c.rgb[i]
+            }
+        }
+    }
+    c.cache.target = true
+}
+
+/// Paint an opaque base below transient effects. Invalidate when content changes.
+/// For a fade, paint(state, false) draws the current state and true draws the
+/// destination. Progress must increase to 1.0. Use only once per frame.
+pub fn Canvas.cached<T>(mut c: Canvas, state: T, paint: fn(mut Canvas, T, bool), dirty: bool, progress: f64 = 1.0) {
+    let t = unit_value(progress)
+    if t < 1.0 { c.animate = true }
+    let fresh = dirty || c.width != c.cache.width || c.scale != c.cache.scale ||
+        c.rgb.len() != c.cache.pixels.len() || t < c.cache.start
+    c.patch = rect(0.0,0.0,0.0,0.0)
+    c.cache.rebase = fresh || (t >= 1.0 && c.cache.start < 1.0)
+    if fresh {
+        release_transition(mut c.cache)
+        paint(mut c, state, false)
+        c.cache.width = c.width
+        c.cache.scale = c.scale
+        c.cache.start = t
+        copy_frame(mut c.cache.pixels, c.rgb)
+        return
+    }
+    if t >= 1.0 {
+        if c.cache.start < 1.0 && !c.cache.target {
+            // A slow frame may skip directly to the endpoint.
+            paint(mut c, state, true)
+            copy_frame(mut c.cache.pixels, c.rgb)
+        } else {
+            if c.cache.target { release_transition(mut c.cache) }
+            copy_frame(mut c.rgb, c.cache.pixels)
+        }
+        c.cache.start = 1.0
+        return
+    }
+    if !c.cache.target {
+        paint(mut c, state, true)
+        capture_target(mut c)
+    } else if c.cache.previous.len() != c.rgb.len() {
+        // A dense blend overwrites every channel, so it needs no copy.
+        copy_frame(mut c.rgb, c.cache.pixels)
+    }
+    let mix = (t-c.cache.start)/(1.0-c.cache.start)
+    if c.cache.changes.is_empty() {
+        for i in 0..c.cache.previous.len() {
+            c.rgb[i] = channel(c.cache.previous[i].to_f64()*(1.0-mix)+c.cache.pixels[i].to_f64()*mix)
+        }
+    } else {
+        for i in 0..c.cache.changes.len() {
+            let k = c.cache.changes[i]
+            c.rgb[k] = channel(c.cache.previous[i].to_f64()*(1.0-mix)+c.cache.pixels[k].to_f64()*mix)
+        }
+    }
+    c.patch = c.cache.bounds
+}

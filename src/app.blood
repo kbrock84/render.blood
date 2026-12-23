@@ -1,0 +1,123 @@
+namespace render.blood
+
+/// Logical dimensions for an editor, fixed raster dimensions for a simulation.
+@derive(Copy)
+pub struct App { width: u64 = 1280, height: u64 = 720 }
+
+/// Ignore leaves outstanding redraw requests intact.
+@derive(Copy, Eq)
+pub enum Action { Ignore, Redraw, Quit }
+
+@derive(Copy, Eq)
+pub enum PointerKind { Down, Up, Move, Drag, Leave, ScrollUp, ScrollDown, ScrollLeft, ScrollRight }
+@derive(Copy, Eq)
+pub enum Button { Left, Middle, Right, Other { code: u8 } }
+@derive(Copy, Eq)
+pub enum Key {
+    Char { value: u32 }, Tab, Enter, Escape, Backspace, Delete, Insert,
+    Left, Right, Up, Down, Home, End, PageUp, PageDown, Other { code: u32 }
+}
+@derive(Copy)
+pub struct Modifiers { shift: bool = false, ctrl: bool = false, alt: bool = false, super_key: bool = false }
+
+/// Pointer locations are logical. Resize reports the actual raster before drawing.
+@derive(Copy)
+pub enum Event {
+    Key { key: Key, mods: Modifiers = Modifiers {}, repeated: bool = false },
+    Pointer { pos: V2, kind: PointerKind, button: Button = Button.Left, mods: Modifiers = Modifiers {} },
+    Resize { width: u64, height: u64 }
+}
+
+pub trait Application {
+    fn draw(mut scene: Self, mut target: Canvas);
+    fn event(mut scene: Self, input: Event) -> Action from {};
+}
+
+/// Simulation status strings are written to the terminal. Use trusted text.
+pub struct Status { title: str = "", controls: str = "", details: str = "" }
+pub trait Simulation {
+    fn draw(mut scene: Self, mut target: Canvas);
+    fn event(mut scene: Self, input: Event) -> Action from {};
+    fn advance(mut scene: Self, dt: f64);
+    fn status(scene: Self, compact: bool) -> Status from {};
+}
+
+priv fn modifiers(bits: u8) -> Modifiers {
+    Modifiers { shift: bits & terminal.MOD_SHIFT != 0, ctrl: bits & terminal.MOD_CTRL != 0,
+        alt: bits & terminal.MOD_ALT != 0, super_key: bits & terminal.MOD_SUPER != 0 }
+}
+
+priv fn decode_key(code: u32) -> Key {
+    if code == terminal.KEY_TAB { return .Tab }
+    if code == terminal.KEY_ENTER { return .Enter }
+    if code == terminal.KEY_ESCAPE { return .Escape }
+    if code == terminal.KEY_BACKSPACE { return .Backspace }
+    if code == terminal.KEY_DELETE { return .Delete }
+    if code == terminal.KEY_INSERT { return .Insert }
+    if code == terminal.KEY_LEFT { return .Left }
+    if code == terminal.KEY_RIGHT { return .Right }
+    if code == terminal.KEY_UP { return .Up }
+    if code == terminal.KEY_DOWN { return .Down }
+    if code == terminal.KEY_HOME { return .Home }
+    if code == terminal.KEY_END { return .End }
+    if code == terminal.KEY_PAGE_UP { return .PageUp }
+    if code == terminal.KEY_PAGE_DOWN { return .PageDown }
+    if code < 32 || (code >= 57344 && code <= 63743) || code > 1114111 { return .Other(code) }
+    .Char(code)
+}
+
+// Preserve the old scene interfaces, including raw terminal codes.
+@derive(Copy)
+priv enum Input {
+    Key { code: u32, mods: u8, repeated: bool },
+    Pointer { pos: V2, kind: u8, button: u8, mods: u8 },
+    Resize { width: u64, height: u64 }
+}
+
+priv fn typed(input: Input) -> Event {
+    match input {
+        .Resize { width, height } => .Resize { width, height },
+        .Key { code, mods, repeated } => .Key { key: decode_key(code), mods: modifiers(mods), repeated },
+        .Pointer { pos, kind, button, mods } => {
+            let k: PointerKind = if kind == terminal.MOUSE_PRESS { .Down }
+                else if kind == terminal.MOUSE_RELEASE { .Up }
+                else if kind == terminal.MOUSE_DRAG { .Drag }
+                else if kind == terminal.MOUSE_LEAVE { .Leave }
+                else if kind == terminal.MOUSE_SCROLL_UP { .ScrollUp }
+                else if kind == terminal.MOUSE_SCROLL_DOWN { .ScrollDown }
+                else if kind == terminal.MOUSE_SCROLL_LEFT { .ScrollLeft }
+                else if kind == terminal.MOUSE_SCROLL_RIGHT { .ScrollRight }
+                else { .Move }
+            let b: Button = match button { 0 => .Left, 1 => .Middle, 2 => .Right, _ => .Other(button) }
+            .Pointer { pos, kind: k, button: b, mods: modifiers(mods) }
+        }
+    }
+}
+
+priv fn app_draw<T: Application>(mut s: T, mut c: Canvas) { Application.draw(mut s, mut c) }
+priv fn app_event<T: Application>(mut s: T, move input: Input) -> Action { Application.event(mut s, typed(input)) }
+
+pub fn App.run<T: Application>(app: App, mut scene: T)
+    needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let c = app.canvas()
+    drive(mut scene, mut c, true, app_draw<T>, app_event<T>, idle<T>, no_hud<T>)?
+}
+
+priv fn App.canvas(app: App) -> Canvas {
+    let width = std.num.max(app.width,1)
+    Canvas.create(width, std.num.max(app.height,1), width.to_f64())
+}
+
+priv fn sim_draw<T: Simulation>(mut s: T, mut c: Canvas) { Simulation.draw(mut s, mut c) }
+priv fn sim_event<T: Simulation>(mut s: T, move input: Input) -> Action {
+    if input is .Key { code, .. } && (code == 'q' || code == 27) { return .Quit }
+    Simulation.event(mut s, typed(input))
+}
+priv fn sim_hud<T: Simulation>(s: T, w: u64, h: u64, paused: bool) -> str {
+    format_hud(s.status(w < 87), w, h, paused)
+}
+pub fn App.play<T: Simulation>(app: App, mut scene: T)
+    needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let c = app.canvas()
+    drive(mut scene, mut c, false, sim_draw<T>, sim_event<T>, step_simulation<T>, sim_hud<T>)?
+}

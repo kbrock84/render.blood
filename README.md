@@ -4,8 +4,26 @@ A real-time CPU renderer for interactive terminal applications written in Blood.
 
 ## Examples
 
-- [Braki graph editor](examples/braki) lets you move and connect blocks, rename them, and inspect the generated diagram.
-- Try the [interactive liquid demo](examples/liquid). Drag the floating drops, press `x` to slice through them, or press `m` to see the particles behind the surface.
+### [Interactive liquid](examples/liquid)
+
+Drag to stretch and throw the drops. Press `x` to slice through them or `m` to see the particle simulation underneath.
+
+[![A slash splits the floating liquid into smaller drops and sends out a spray](docs/media/liquid.webp)](examples/liquid)
+
+### [Braki graph editor](examples/braki)
+
+Hover over a block to light up its connections. Drag a block to reroute the wires, or switch to Code to inspect the diagram.
+
+[![Connected blocks light up as the pointer moves, then the Run tests block moves with its wires](docs/media/braki.webp)](examples/braki)
+
+### Running the examples
+
+From the repository root in a Kitty-compatible terminal, run either command on Linux or WSL.
+
+```sh
+blood pkg fetch && (cd examples/liquid && blood build --release -o liquid && ./liquid)
+blood pkg fetch && (cd examples/braki && blood build --release -o braki && ./braki)
+```
 
 Every example uses the renderer in this checkout. Run `blood pkg fetch` once at the repository root, then rebuild the example after pulling or editing the library.
 
@@ -27,6 +45,78 @@ blood pkg add https://github.com/kbrock84/render.blood.git --name=render.blood -
 ```
 
 Use the `render.blood` namespace. The interactive host needs `std.sys.Tty`, `std.os.Libc`, `std.sys.Stdio` and `std.sys.Env`. Use a terminal that passes Kitty graphics commands directly to the renderer. The runtime sends images without probing for support.
+
+## Your first application
+
+This complete ~client.main~ draws a label. Click to change its color or press Escape to quit. The app owns its state and the runtime owns the terminal.
+
+~~~blood
+namespace client
+
+pub struct Demo { font: render.blood.OutlineFont, active: bool = false }
+
+impl render.blood.Application for Demo {
+    fn event(mut s: Self, input: render.blood.Event) -> render.blood.Action {
+        if input is .Key { key: .Escape, .. } { return .Quit }
+        if input is .Pointer { kind: .Down, .. } {
+            s.active = !s.active
+            return .Redraw
+        }
+        .Ignore
+    }
+
+    fn draw(mut s: Self, mut c: render.blood.Canvas) {
+        c.background(0x090b11)
+        let color = if s.active { 0x54e4bb } else { 0xb69aff }
+        let box = render.blood.rect(0.0, 0.0, 640.0, 360.0)
+        c.text_box(s.font, box, "Click to toggle", render.blood.TextStyle {
+            align: .Center, height: 32.0, color
+        })
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } {
+    let app = render.blood.App { width: 640, height: 360 }
+    let demo = Demo { font: render.blood.default_font() }
+    app.run(mut demo) ?? return 1
+    0
+}
+```
+
+Choose a host according to how your scene changes.
+
+| Use case | Implement | Start | Behavior |
+| --- | --- | --- | --- |
+| [Editor](examples/braki/src/main.blood) | `Application` | `app.run(mut editor)` | Fits logical coordinates to terminal pixels. Sleeps between redraws. |
+| [Simulation](examples/liquid/src/liquid.blood) | `Simulation` | `app.play(mut liquid)` | Fixed raster, 120 updates and up to 30 presentations per second. |
+
+Both hosts call `draw` and `event`. Simulation adds `advance(dt)` with seconds per step and `status(compact)` returning `Status { title, controls, details }`. Use trusted status strings because the host writes them to the terminal. The simulation host reserves P for pause and Q or Escape for quit. Both hosts reserve Ctrl-C.
+
+### Input
+
+[Event](src/app.blood) carries a `Key`, `Pointer` or `Resize`. Return `.Ignore` to leave the current schedule alone, `.Redraw` to request a frame, or `.Quit` to exit. The initial frame and resizes draw automatically. Pointer coordinates use the same logical space as the drawing commands. Resize reports the actual pixel dimensions before drawing.
+
+Use `.Char(value)` for a Unicode scalar and named keys such as `.Left` and `.Escape` for navigation. Key and pointer events carry modifier flags. Key repeats are marked when reported by the terminal. Pointer events distinguish moves, drags, button presses and releases, scrolling and leaving the window.
+
+### Animation
+
+`c.tween(start_ns, 460)` returns progress from 0 to 1 over 460 milliseconds and requests subsequent frames while active. Save `c.frame_ns` once at the start. Pass `.Linear` as the third argument for constant speed. To keep a continuous effect running, set `c.animate = true` on each frame.
+
+For expensive backgrounds, call `c.cached(state, paint, dirty, progress)` once before drawing transient effects. Your paint function draws the current background when its last argument is false and the destination when true. Set `dirty` on content changes or a restarted transition. The canvas detects raster changes, caches the endpoints and blends the changed channels. Omit progress for a static background. See [Braki motion](examples/braki/src/motion.blood) for an example.
+
+### Text
+
+Create `render.blood.default_font()` once and reuse it. `Canvas.label` draws at a point. `Canvas.text_box` clips to a rectangle and accepts a `TextStyle` with `height`, `color`, `align` and `wrap`. Single lines are vertically centered. Wrapping starts at the top, respects line breaks and splits long words at scalar boundaries.
+
+The bundled [Lato Bold subset](OFL.txt) covers printable ASCII, Latin-1 and selected punctuation and arrows. Each missing Unicode scalar uses a single question mark. Text is laid out left to right without complex-script shaping or bidirectional reordering.
+
+To embed a custom TrueType font with quadratic outlines, install fontTools and run [the generator](tools/atlas.py) from the renderer checkout. Supply an output file in your own package, select its namespace and include any extra characters you need. Distribute the appropriate license with your font.
+
+```sh
+python3 tools/atlas.py --font /path/to/font.ttf --namespace client --name custom_font --extra "éΩ→" --output /path/to/client/src/font.blood
+```
+
+Run `python3 tools/atlas.py` with Debian's `fonts-lato` installed to regenerate the bundled font. The generated Blood source has no runtime font or Python dependency.
 
 ## Draw
 
@@ -51,13 +141,17 @@ The first two arguments to `Canvas.create` are the pixel dimensions. The third s
 | [Terminal runtime](src/runtime.blood) | Input, resize, frame scheduling and terminal restoration |
 | [Kitty transport](src/kitty.blood) | Compressed RGB base frames and cell-aligned RGBA updates |
 
-## Run a scene
+## Lower-level scene APIs
+
+Use these entry points when you already own a canvas or implement the original scene interfaces.
+
+### Run a scene
 
 Implement [`GraphicScene`](src/scene.blood) on your application state. Advance the simulation in `advance_scene`, draw into the canvas in `draw_scene`, and handle input in `pointer_scene` and `key_scene`. Supply short trusted labels for the title, controls and details callbacks. The host writes those strings to the terminal directly.
 
 Call `render.blood.run_graphics(mut scene, mut canvas)?` from a function that can propagate `std.sys.IoError`. The runtime targets 120 simulation steps and 30 presentations per second. Output is synchronous, so actual throughput depends on the terminal and canvas size. Press `p` to pause or resume and `q`, Escape or Ctrl-C to leave.
 
-## Build an editor
+### Build an editor
 
 Implement [`UiScene`](src/ui.blood) and call `render.blood.run_ui(mut scene, mut canvas)?` with the same capabilities as `run_graphics`. The UI fills the fitted viewport without a framework header or footer. It draws on startup, resize and key input. Return `true` from `pointer_ui` when the pointer changed something visible. Return `true` from `key_ui` to exit. Ctrl-C is reserved for exit, so text fields can handle keys like `p`, `q` and Escape themselves.
 
@@ -65,11 +159,11 @@ Set `canvas.animate = true` in `draw_ui` to request another frame, up to 60 per 
 
 To reduce traffic during animation, set `canvas.patch` to a rectangle covering **all** changes relative to the retained full frame, including previously lit pixels. Redraw the canvas as usual. The runtime rounds the rectangle out to cell boundaries and sends changed pixels as one transparent overlay. Leave the rectangle empty to replace the base when a scene changes. Large regions and fractional-cell rasters automatically use full frames. Set `RENDER_FULL_FRAMES=1` to disable overlays.
 
+For multiple regions, `canvas.damage(rect)` extends the current patch. Include both old and new positions of moving objects. See the [wire animation](examples/braki/src/routes.blood).
+
 The [UI drawing helpers](src/widgets.blood) use logical canvas coordinates. Reuse a `Rect` for `panel` and `contains`, draw connections with `elbow` and `arrowhead`, and use `View2D.screen` and `View2D.world` to map drawing and input through the same positive zoom and offset. `zoom_at` keeps a point fixed during zoom.
 
 `run_ui` keeps your canvas's logical dimensions and resizes its RGB buffer to the fitted terminal viewport, up to about 8.3 megapixels. Rebuild any pixel-sized caches when the raster changes. The runtime uses terminal pixel dimensions, then asks for cell or text-area dimensions if the PTY omits them. With no report it assumes cells twice as tall as wide and uses a double-density raster. Set `RENDER_CELL=13x29` to override detection for a 13-pixel-wide, 29-pixel-tall cell. `run_graphics` retains the fixed raster for animations.
-
-[`Canvas.label` and `OutlineFont.measure`](src/text.blood) take a line height in logical units. Supply closed contours and an advance per printable ASCII glyph, in byte order from space through tilde. Each edge uses the same units as the font height, with y increasing downwards. Fill uses the even-odd rule. Other bytes use the question mark glyph. The [example font loader](examples/braki/src/font.blood) shows how to embed outlines without a system font dependency.
 
 ## Check the library and examples
 

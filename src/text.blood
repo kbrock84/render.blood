@@ -5,16 +5,24 @@ namespace render.blood
 @derive(Copy)
 pub struct FontEdge { a: V2, b: V2 }
 pub struct Glyph { advance: f64, edges: Vec<FontEdge> = [] }
-pub struct OutlineFont { height: f64, glyphs: Vec<Glyph> = [] }
+pub struct OutlineFont { height: f64, glyphs: Vec<Glyph> = [], extra: Vec<u32> = [] }
 
-priv fn glyph_index(code: u8) -> u64 {
-    if code >= 32 && code <= 126 { code.to_u64() - 32 } else { 31 }
+priv fn glyph_index(font: OutlineFont, code: u32) -> u64 {
+    if code >= 32 && code <= 126 { return code.to_u64() - 32 }
+    for i in 0..font.extra.len() {
+        if font.extra[i] == code && i+95 < font.glyphs.len() { return i+95 }
+    }
+    31
 }
 
 pub fn OutlineFont.measure(font: OutlineFont, text: str, height: f64) -> f64 {
     if font.height <= 0.0 || font.glyphs.len() < 95 || height <= 0.0 { return 0.0 }
     let width = 0.0
-    for i in 0..text.len() { width += font.glyphs[glyph_index(text.byte(i))].advance }
+    let i = 0u64
+    while i < text.len() {
+        width += font.glyphs[glyph_index(font, text.scalar_at(i))].advance
+        i += std.text.scalar_len(text.byte(i))
+    }
     width * height / font.height
 }
 
@@ -37,17 +45,28 @@ priv fn glyph_row(mut cuts: Vec<f64>, glyph: Glyph, y: f64, left: f64, scale: f6
 }
 
 pub fn Canvas.label(mut c: Canvas, font: OutlineFont, pos: V2, text: str, height: f64, hex: u32) {
+    draw_text(mut c, font, pos, text, height, hex, rect(0.0,0.0,c.width.to_f64()/c.scale,c.height.to_f64()/c.scale))
+}
+
+priv fn draw_text(mut c: Canvas, font: OutlineFont, pos: V2, text: str, height: f64, hex: u32, clip: Rect) {
     if font.height <= 0.0 || font.glyphs.len() < 95 || height <= 0.0 { return }
+    let x0 = bound_index((clip.x*c.scale).ceil(), c.width)
+    let x1 = bound_index((clip.x+clip.w)*c.scale+0.000001, c.width)
+    let y0 = bound_index((clip.y*c.scale).ceil(), c.height)
+    let y1 = bound_index((clip.y+clip.h)*c.scale+0.000001, c.height)
+    if x0 >= x1 || y0 >= y1 { return }
     let color = pigment(hex)
     let scale = height * c.scale / font.height
     let top = (pos.y * c.scale + 0.5).floor()
     let left = pos.x * c.scale
     let cuts: Vec<f64> = []
     let coverage = Vec.filled<f64>(c.width, 0.0)
-    for i in 0..text.len() {
-        let g = font.glyphs[glyph_index(text.byte(i))]
+    let i = 0u64
+    while i < text.len() {
+        let g = font.glyphs[glyph_index(font, text.scalar_at(i))]
+        i += std.text.scalar_len(text.byte(i))
         if left >= c.width.to_f64() { break }
-        for y in bound_index(top, c.height)..bound_index(top + height*c.scale + 1.0, c.height) {
+        for y in std.num.max(y0,bound_index(top, c.height))..bound_index(top + height*c.scale + 1.0, y1) {
             let lo = c.width
             let hi = 0u64
             for sample in 0..6u64 {
@@ -57,15 +76,16 @@ pub fn Canvas.label(mut c: Canvas, font: OutlineFont, pos: V2, text: str, height
                 while j+1 < cuts.len() {
                     let a = cuts[j]
                     let b = cuts[j+1]
-                    let start = bound_index(a, c.width)
-                    let stop = bound_index(b + 1.0, c.width)
+                    j += 2
+                    let start = std.num.max(x0, bound_index(a, x1))
+                    let stop = bound_index(b + 1.0, x1)
+                    if stop <= start { continue }
                     lo = std.num.min(lo, start)
                     hi = std.num.max(hi, stop)
                     for x in start..stop {
                         let px = x.to_f64()
                         coverage[x] += b.min(px+1.0) - a.max(px)
                     }
-                    j += 2
                 }
             }
             if lo < hi {
@@ -76,5 +96,53 @@ pub fn Canvas.label(mut c: Canvas, font: OutlineFont, pos: V2, text: str, height
             }
         }
         left += g.advance * scale
+    }
+}
+
+@derive(Copy)
+pub enum Align { Left, Center, Right }
+@derive(Copy)
+pub struct TextStyle {
+    height: f64 = 18.0
+    color: u32 = 0xffffff
+    align: Align = Align.Left
+    wrap: bool = false
+}
+
+// Always advance by a complete scalar, even when the first glyph is wider
+// than the box. Split long words only if there is no earlier word boundary.
+priv fn line_end(font: OutlineFont, text: str, start: u64, width: f64, style: TextStyle) -> u64 {
+    let i = start
+    let space = start
+    let total = 0.0
+    while i < text.len() {
+        let code = text.scalar_at(i)
+        if code == 10 { break }
+        if code == 32 { space = i }
+        total += font.glyphs[glyph_index(font,code)].advance
+        if style.wrap && total*style.height > width*font.height && i > start {
+            if space > start { return space }
+            break
+        }
+        i += std.text.scalar_len(text.byte(i))
+    }
+    i
+}
+
+/// Clip to the box. Single lines are vertically centered. Wrapped text starts at the top.
+pub fn Canvas.text_box(mut c: Canvas, font: OutlineFont, box: Rect, text: str, style: TextStyle = TextStyle {}) {
+    if box.w <= 0.0 || box.h <= 0.0 || style.height <= 0.0 || font.height <= 0.0 || font.glyphs.len() < 95 { return }
+    let y = if style.wrap { box.y } else { box.y+(box.h-style.height)*0.5 }
+    let start = 0u64
+    while start < text.len() && y < box.y+box.h {
+        let end = line_end(font, text, start, box.w, style)
+        let line = text[start..end]
+        let gap = box.w-font.measure(line,style.height)
+        let x = match style.align { .Left => box.x, .Center => box.x+gap*0.5, .Right => box.x+gap }
+        draw_text(mut c, font, xy(x,y), line, style.height, style.color, box)
+        if !style.wrap { break }
+        y += style.height
+        start = end
+        if start < text.len() && (text.byte(start) == 32 || text.byte(start) == 10) { start += 1 }
     }
 }
