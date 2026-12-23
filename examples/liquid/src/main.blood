@@ -1,8 +1,8 @@
 namespace liquid
 
 pub fn main() -> u8 needs { std.sys.Tty, std.os.Libc, std.sys.Stdio, std.sys.Env } {
-    let screen = render.blood.Canvas.create(768, 384, 768.0)
-    let scene = Liquid.create(screen)
-    render.blood.run_graphics(mut scene, mut screen) ?? return 1
+    let app = render.blood.App { width: 768, height: 384 }
+    let scene = Liquid.create(app.width, app.height)
+    app.play(mut scene) ?? return 1
     0
 }

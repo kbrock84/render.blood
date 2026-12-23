@@ -32,6 +32,7 @@ pub struct Canvas {
     rgb: Vec<u8>
     frame_ns: u64 = 0
     animate: bool = false
+    cache: FrameCache = FrameCache {}
     // Set only when every change since the last full frame is inside this
     // logical rectangle (including the previous position of moving objects).
     patch: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }

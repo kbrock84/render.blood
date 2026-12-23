@@ -107,19 +107,19 @@ pub fn Board.press(mut s: Board, p: render.blood.V2) {
     s.last = p
 }
 
-pub fn Board.pointer(mut s: Board, p: render.blood.V2, kind: u8, button: u8) -> bool {
-    if kind == terminal.MOUSE_RELEASE || kind == terminal.MOUSE_LEAVE {
+pub fn Board.pointer(mut s: Board, p: render.blood.V2, kind: render.blood.PointerKind, button: render.blood.Button) -> bool {
+    if kind == .Up || kind == .Leave {
         s.dragging = false
         return false
     }
-    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
-        let down = kind == terminal.MOUSE_SCROLL_DOWN
+    if kind == .ScrollUp || kind == .ScrollDown {
+        let down = kind == .ScrollDown
         if s.code { s.page(down) }
         else if p.x >= 220.0 && p.y >= 56.0 { s.zoom(p, if down { 0.9 } else { 1.0 / 0.9 }) }
         return true
     }
-    if kind == terminal.MOUSE_PRESS && button == 0 { s.press(p); return true }
-    if kind == terminal.MOUSE_DRAG && s.dragging {
+    if kind == .Down && button is .Left { s.press(p); return true }
+    if kind == .Drag && s.dragging {
         let delta = p.minus(s.last)
         s.last = p
         if s.tool == PAN || s.selected == NONE { s.view.offset = s.view.offset.plus(delta) }
@@ -132,18 +132,29 @@ pub fn Board.pointer(mut s: Board, p: render.blood.V2, kind: u8, button: u8) -> 
     false
 }
 
-pub fn Board.key(mut s: Board, k: u32) -> bool {
+priv fn label_length(text: str) -> u64 {
+    let i = 0u64
+    let count = 0u64
+    while i < text.len() {
+        i += std.text.scalar_len(text.byte(i))
+        count += 1
+    }
+    count
+}
+
+pub fn Board.key(mut s: Board, key: render.blood.Key) -> bool {
+    let k = match key { .Char(value) => value, _ => 0u32 }
     if s.editing {
-        if k == 27 { s.editing = false }
-        else if k == 13 {
+        if key is .Escape { s.editing = false }
+        else if key is .Enter {
             if s.draft.len() > 0 { s.nodes[s.selected].label = s.draft.clone() }
             s.editing = false
-        } else if k == terminal.KEY_BACKSPACE && s.draft.len() > 0 {
+        } else if key is .Backspace && s.draft.len() > 0 {
             if s.replace_label { s.draft.clear() }
-            else { s.draft = s.draft[0..s.draft.len() - 1].clone() }
+            else { s.draft = s.draft[0..std.text.floor_char_boundary(s.draft,s.draft.len() - 1)].clone() }
             s.replace_label = false
         }
-        else if k >= 32 && k <= 126 && k != '[' && k != ']' && k != '|' && k != '"' && k != 92 && (s.replace_label || s.draft.len() < 24) {
+        else if k >= 32 && (k < 127 || k >= 160) && k != '[' && k != ']' && k != '|' && k != '"' && k != 92 && (s.replace_label || label_length(s.draft) < 24) {
             if k == 32 && (s.replace_label || s.draft.len() == 0) { return false }
             if s.replace_label { s.draft.clear(); s.replace_label = false }
             let _ = s.draft.push_scalar(k)
@@ -151,10 +162,10 @@ pub fn Board.key(mut s: Board, k: u32) -> bool {
         return false
     }
     if k == 'q' { return true }
-    if k == 27 { s.mode(SELECT); s.selected = NONE; s.code = false; return false }
+    if key is .Escape { s.mode(SELECT); s.selected = NONE; s.code = false; return false }
     if k == 't' { s.toggle_code(); return false }
     if s.code {
-        if k == terminal.KEY_UP || k == terminal.KEY_DOWN { s.page(k == terminal.KEY_DOWN) }
+        if key is .Up || key is .Down { s.page(key is .Down) }
         return false
     }
     if k == 'r' { s.rename(); return false }
@@ -166,21 +177,21 @@ pub fn Board.key(mut s: Board, k: u32) -> bool {
     if k == 'f' { s.fit() }
     if k == '+' || k == '=' { s.zoom(center(), 1.25) }
     if k == '-' { s.zoom(center(), 0.8) }
-    if k == terminal.KEY_DELETE || k == terminal.KEY_BACKSPACE || k == 'x' || k == 'd' { s.delete_selected() }
-    if k == terminal.KEY_TAB && !s.nodes.is_empty() {
+    if key is .Delete || key is .Backspace || k == 'x' || k == 'd' { s.delete_selected() }
+    if key is .Tab && !s.nodes.is_empty() {
         s.selected = if s.selected == NONE { 0 } else { (s.selected + 1) % s.nodes.len() }
         s.dragging = false
     }
-    if k == 13 {
+    if key is .Enter {
         if s.tool == ADD { s.place(center()) }
         else if s.tool == CONNECT { s.connect(s.selected) }
         else { s.rename() }
     }
     let d = pt(0.0, 0.0)
-    if k == terminal.KEY_LEFT { d.x = -12.0 }
-    if k == terminal.KEY_RIGHT { d.x = 12.0 }
-    if k == terminal.KEY_UP { d.y = -12.0 }
-    if k == terminal.KEY_DOWN { d.y = 12.0 }
+    if key is .Left { d.x = -12.0 }
+    if key is .Right { d.x = 12.0 }
+    if key is .Up { d.y = -12.0 }
+    if key is .Down { d.y = 12.0 }
     if d.dot(d) > 0.0 {
         if s.selected == NONE || s.tool == PAN { s.view.offset = s.view.offset.plus(d) }
         else { s.nodes[s.selected].pos = s.nodes[s.selected].pos.plus(d.times(1.0 / s.view.zoom)) }

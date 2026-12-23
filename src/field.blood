@@ -12,10 +12,18 @@ pub struct Field {
 }
 
 pub fn Field.create(c: Canvas) -> Field {
-    let stride = c.width / 4 + 4
-    Field { width: c.width, height: c.height, scale: c.scale,
-        stride, bulk: Vec.filled<f64>(stride * (c.height / 4 + 4), 0.0),
-        values: Vec.filled<f64>(c.width * c.height, 0.0) }
+    new_field(c.width, c.height, c.scale)
+}
+
+pub fn Field.sized(width: u64, height: u64, logical_width: f64) -> Field {
+    new_field(width, height, width.to_f64()/logical_width)
+}
+
+priv fn new_field(width: u64, height: u64, scale: f64) -> Field {
+    let stride = width / 4 + 4
+    Field { width, height, scale,
+        stride, bulk: Vec.filled<f64>(stride * (height / 4 + 4), 0.0),
+        values: Vec.filled<f64>(width * height, 0.0) }
 }
 
 pub fn Field.clear(mut f: Field) {

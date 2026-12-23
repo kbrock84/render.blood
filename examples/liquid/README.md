@@ -28,6 +28,6 @@ blood build --release -o liquid
 
 ## How it works
 
-[main.blood](src/main.blood) creates a 768 × 384 canvas and starts the renderer. [physics.blood](src/physics.blood) updates 100 particles using pressure, cohesion and viscosity. [liquid.blood](src/liquid.blood) implements `GraphicScene`, handles input and shades the particles as a continuous surface.
+[main.blood](src/main.blood) uses `App.play` with a fixed 768 × 384 raster. [physics.blood](src/physics.blood) updates 100 particles using pressure, cohesion and viscosity. [liquid.blood](src/liquid.blood) implements `Simulation`, handles input and shades the particles as a continuous surface.
 
 This example builds against the renderer in this checkout. Rebuild after editing the engine. Run `blood test` from the repository root to check both examples and the renderer without a graphics terminal.

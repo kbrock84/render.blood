@@ -81,8 +81,8 @@ priv fn suspension() -> Fluid {
     fluid
 }
 
-pub fn Liquid.create(c: render.blood.Canvas) -> Liquid {
-    Liquid { fluid: suspension(), field: render.blood.Field.create(c), cursor: render.blood.xy(384.0, 192.0) }
+pub fn Liquid.create(width: u64, height: u64) -> Liquid {
+    Liquid { fluid: suspension(), field: render.blood.Field.sized(width, height, 768.0), cursor: render.blood.xy(384.0, 192.0) }
 }
 
 priv fn impulse(mut s: Liquid, pos: render.blood.V2) {
@@ -160,14 +160,14 @@ priv fn links(s: Liquid, mut c: render.blood.Canvas) {
     }
 }
 
-impl render.blood.GraphicScene for Liquid {
-    fn advance_scene(mut scene: Self, dt: f64) {
+impl render.blood.Simulation for Liquid {
+    fn advance(mut scene: Self, dt: f64) {
         scene.fluid.advance(dt)
         drift_spray(mut scene, dt)
         scene.slash = (scene.slash - dt * 2.9).max(0.0)
     }
 
-    fn draw_scene(mut scene: Self, mut target: render.blood.Canvas) {
+    fn draw(mut scene: Self, mut target: render.blood.Canvas) {
         target.background(0x090b11)
         if scene.mesh {
             links(scene, mut target)
@@ -201,63 +201,64 @@ impl render.blood.GraphicScene for Liquid {
         }
     }
 
-    fn pointer_scene(mut scene: Self, pos: render.blood.V2, kind: u8, button: u8) {
-        scene.cursor = pos
-        scene.show_cursor = kind != terminal.MOUSE_LEAVE
-        if kind == terminal.MOUSE_PRESS && button == 0 {
-            scene.fluid.pull(pos, 64.0)
-        } else if kind == terminal.MOUSE_PRESS && button == 2 {
-            impulse(mut scene, pos)
-        } else if kind == terminal.MOUSE_RELEASE || kind == terminal.MOUSE_LEAVE {
-            scene.fluid.held = false
+    fn event(mut scene: Self, input: render.blood.Event) -> render.blood.Action {
+        if input is .Pointer { pos, kind, button, .. } {
+            scene.cursor = pos
+            scene.show_cursor = kind != .Leave
+            if kind == .Down && button is .Left {
+                scene.fluid.pull(pos, 64.0)
+            } else if kind == .Down && button is .Right {
+                impulse(mut scene, pos)
+            } else if kind == .Up || kind == .Leave {
+                scene.fluid.held = false
+            }
+            scene.fluid.target = pos
+        } else if input is .Key { key, .. } {
+            scene.command(key)
         }
-        scene.fluid.target = pos
+        .Redraw
     }
 
-    fn key_scene(mut scene: Self, key: u32) {
-        if key == 'r' {
-            scene.fluid = suspension()
-            scene.cursor = render.blood.xy(384.0, 192.0)
-            scene.show_cursor = false
-            scene.spray.clear()
-            scene.elapsed = 0.0
-            scene.slash = 0.0
-        }
-        if key == 'g' { scene.fluid.gravity = !scene.fluid.gravity }
-        if key == ' ' { impulse(mut scene, scene.cursor) }
-        if key == 'x' { slice_fluid(mut scene) }
-        if key == 'm' { scene.mesh = !scene.mesh }
-        if key == 'f' {
-            if scene.fluid.held { scene.fluid.held = false }
-            else { scene.fluid.pull(scene.cursor, 64.0) }
-            scene.show_cursor = true
-        }
-        let step = render.blood.xy(0.0, 0.0)
-        if key == terminal.KEY_LEFT || key == 'a' { step.x = -24.0 }
-        if key == terminal.KEY_RIGHT || key == 'd' { step.x = 24.0 }
-        if key == terminal.KEY_UP || key == 'w' { step.y = -24.0 }
-        if key == terminal.KEY_DOWN || key == 's' { step.y = 24.0 }
-        if step.dot(step) > 0.0 {
-            scene.cursor.x = (scene.cursor.x + step.x).max(0.0).min(768.0)
-            scene.cursor.y = (scene.cursor.y + step.y).max(0.0).min(384.0)
-            scene.fluid.target = scene.cursor
-            scene.show_cursor = true
-        }
-    }
-
-    fn title_scene(scene: Self) -> str {
+    fn status(scene: Self, compact: bool) -> render.blood.Status {
         let view = if scene.mesh { "PARTICLES" } else { "LIQUID" }
         let mode = if scene.fluid.gravity { "gravity" } else { "float" }
-        "$view   /   $mode"
+        render.blood.Status {
+            title: "$view   /   $mode",
+            controls: if compact { "Drag  x cut  Space burst  g gravity" }
+                else { "Drag to pull    x slice    Space burst    g gravity    m mesh    p pause    r reset" },
+            details: if compact { "m mesh   p pause   r reset   q quit" }
+                else { "Arrows move    f grab / release    Right click burst    q quit" }
+        }
     }
+}
 
-    fn controls_scene(scene: Self, compact: bool) -> str {
-        if compact { "Drag  x cut  Space burst  g gravity" }
-        else { "Drag to pull    x slice    Space burst    g gravity    m mesh    p pause    r reset" }
+priv fn Liquid.command(mut scene: Liquid, key: render.blood.Key) {
+    if key == .Char('r') {
+        scene.fluid = suspension()
+        scene.cursor = render.blood.xy(384.0, 192.0)
+        scene.show_cursor = false
+        scene.spray.clear()
+        scene.elapsed = 0.0
+        scene.slash = 0.0
     }
-
-    fn details_scene(scene: Self, compact: bool) -> str {
-        if compact { "m mesh   p pause   r reset   q quit" }
-        else { "Arrows move    f grab / release    Right click burst    q quit" }
+    if key == .Char('g') { scene.fluid.gravity = !scene.fluid.gravity }
+    if key == .Char(' ') { impulse(mut scene, scene.cursor) }
+    if key == .Char('x') { slice_fluid(mut scene) }
+    if key == .Char('m') { scene.mesh = !scene.mesh }
+    if key == .Char('f') {
+        if scene.fluid.held { scene.fluid.held = false }
+        else { scene.fluid.pull(scene.cursor, 64.0) }
+        scene.show_cursor = true
+    }
+    let step = render.blood.xy(0.0, 0.0)
+    if key is .Left || key == .Char('a') { step.x = -24.0 }
+    if key is .Right || key == .Char('d') { step.x = 24.0 }
+    if key is .Up || key == .Char('w') { step.y = -24.0 }
+    if key is .Down || key == .Char('s') { step.y = 24.0 }
+    if step.dot(step) > 0.0 {
+        scene.cursor.x = (scene.cursor.x + step.x).max(0.0).min(768.0)
+        scene.cursor.y = (scene.cursor.y + step.y).max(0.0).min(384.0)
+        scene.fluid.target = scene.cursor
+        scene.show_cursor = true
     }
 }

@@ -50,67 +50,23 @@ priv fn focus_at_pointer(mut s: Board, now: u64) {
 priv fn present(mut s: Board, mut c: render.blood.Canvas) {
     if s.dirty { focus_at_pointer(mut s, c.frame_ns) }
     let elapsed = (c.frame_ns-s.since).to_f64()/1000000000.0
-    let t = if s.still || s.code || s.dragging { 1.0 } else { render.blood.unit_value(elapsed/0.46) }
-    let ease = t*t*(3.0-2.0*t)
-    let fade = false
+    let fading = false
     let moving = false
     for i in 0..s.wires.len() {
-        let w = s.wires[i]
-        if w.light != w.target {
-            s.wires[i].light = if t >= 1.0 { w.target } else { w.before+(w.target-w.before)*ease }
-            if t < 1.0 { fade = true }
-        }
+        if s.wires[i].light != s.wires[i].target { fading = true }
         if incident(s,i) { moving = true }
     }
-    let cached = !s.dirty && s.cached_width == c.width && s.cache.len() == c.rgb.len()
-    // Paint both endpoints only if a fade survives until the next frame.
-    // Keep just the changed channels so a stationary pointer never causes
-    // the glyphs, glass and light pool to be rasterized at every tick.
-    let finishing = cached && !fade && s.progress < 1.0
-    if !cached {
-        paint(mut c,s,false)
-        s.transition = false
-        s.progress = if fade { ease } else { 1.0 }
-        s.cache.clear()
-        if moving || fade {
-            s.cache = c.rgb.clone()
-            s.cached_width = c.width
-        }
-    } else if !s.transition && s.progress < 1.0 {
-        paint(mut c,s,true)
-        s.changes.clear()
-        s.previous.clear()
-        for i in 0..c.rgb.len() {
-            if c.rgb[i] != s.cache[i] {
-                s.changes.push(i)
-                s.previous.push(s.cache[i])
-            }
-        }
-        s.cache = c.rgb.clone()
-        s.transition = true
-    } else { c.rgb = s.cache.clone() }
-    if cached && fade && s.transition {
-        let mix = (ease-s.progress)/(1.0-s.progress).max(0.000001)
-        for i in 0..s.changes.len() {
-            let k = s.changes[i]
-            c.rgb[k] = render.blood.channel(s.previous[i].to_f64()*(1.0-mix)+c.rgb[k].to_f64()*mix)
-        }
+    c.animate = moving
+    let ease = if fading && !s.still && !s.code && !s.dragging { c.tween(s.since, 460) } else { 1.0 }
+    for i in 0..s.wires.len() {
+        let w = s.wires[i]
+        s.wires[i].light = if ease >= 1.0 { w.target } else { w.before+(w.target-w.before)*ease }
     }
-    if finishing { s.progress = 1.0 }
+    c.cached(s, paint, s.dirty, ease)
     if moving {
         for i in 0..s.wires.len() {
             if incident(s,i) { spark(mut c,s,s.wires[i],elapsed) }
         }
     }
-    if !cached || finishing {
-        // Rebase before shrinking to the moving lights alone.
-        c.patch = area(0.0,0.0,0.0,0.0)
-    } else if fade {
-        let bounds = s.bounds()
-        let pad = 15.0*s.view.zoom + 3.0
-        let origin = s.view.screen(pt(bounds.x,bounds.y))
-        c.patch = area(origin.x-pad,origin.y-pad,bounds.w*s.view.zoom+2.0*pad,bounds.h*s.view.zoom+2.0*pad)
-    }
     s.dirty = false
-    c.animate = fade || moving
 }

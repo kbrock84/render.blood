@@ -44,9 +44,18 @@ pub fn Viewport.map_pointer(v: Viewport, x: f64, y: f64, bounds: V2) -> V2 {
 pub const STEP_NS: u64 = 8333333
 
 pub fn simulate<T: GraphicScene>(mut scene: T, mut remainder: u64, elapsed: u64) {
+    fixed_steps(mut scene, mut remainder, elapsed, advance_graphics<T>)
+}
+
+priv fn advance_graphics<T: GraphicScene>(mut scene: T, dt: f64) { scene.advance_scene(dt) }
+priv fn advance_sim<T: Simulation>(mut scene: T, dt: f64) { scene.advance(dt) }
+pub fn step_simulation<T: Simulation>(mut scene: T, mut remainder: u64, elapsed: u64) {
+    fixed_steps(mut scene, mut remainder, elapsed, advance_sim<T>)
+}
+priv fn fixed_steps<T>(mut scene: T, mut remainder: u64, elapsed: u64, update: fn(mut T, f64)) {
     remainder += std.num.min(elapsed, STEP_NS * 12)
     while remainder >= STEP_NS {
-        scene.advance_scene(1.0 / 120.0)
+        update(mut scene, 1.0 / 120.0)
         remainder -= STEP_NS
     }
 }

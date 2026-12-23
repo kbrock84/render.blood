@@ -66,17 +66,7 @@ priv fn spark(mut c: render.blood.Canvas, s: Board, edge: Wire, elapsed: f64) {
     // previous positions, even when a light wraps back to its source.
     let pad = 10.0*z + 2.0/c.scale
     for p in r.path.points {
-        let left = p.x-pad
-        let top = p.y-pad
-        let right = p.x+pad
-        let bottom = p.y+pad
-        if c.patch.w > 0.0 {
-            left = left.min(c.patch.x)
-            top = top.min(c.patch.y)
-            right = right.max(c.patch.x+c.patch.w)
-            bottom = bottom.max(c.patch.y+c.patch.h)
-        }
-        c.patch = area(left,top,right-left,bottom-top)
+        c.damage(area(p.x-pad, p.y-pad, 2.0*pad, 2.0*pad))
     }
     let length = r.path.length/z
     let duration = (length/100.0).max(2.4).min(9.5)

@@ -1,26 +1,24 @@
 namespace liquid
 
 test "a cut releases the grab and sends spray through the simulation" {
-    let screen = render.blood.Canvas.create(192, 96, 768.0)
-    let scene = Liquid.create(screen)
-    scene.pointer_scene(render.blood.xy(384.0, 192.0), terminal.MOUSE_PRESS, 0)
+    let scene = Liquid.create(192, 96)
+    assert render.blood.Simulation.event(mut scene, .Pointer { pos: render.blood.xy(384.0, 192.0), kind: .Down }) is .Redraw
     assert scene.fluid.held
-    scene.key_scene('x')
+    assert render.blood.Simulation.event(mut scene, .Key { key: .Char('x') }) is .Redraw
     assert !scene.fluid.held && !scene.spray.is_empty() && scene.slash == 1.0
     let start = scene.spray[0].pos
     let lag = 0u64
-    render.blood.simulate(mut scene, mut lag, render.blood.STEP_NS)
+    render.blood.step_simulation(mut scene, mut lag, render.blood.STEP_NS)
     let travel = scene.spray[0].pos.minus(start)
     assert travel.dot(travel) > 0.0 && scene.slash < 1.0
 }
 
 test "reset clears a burst and restores floating controls" {
-    let screen = render.blood.Canvas.create(192, 96, 768.0)
-    let scene = Liquid.create(screen)
-    scene.key_scene('g')
-    scene.key_scene(terminal.KEY_LEFT)
-    scene.key_scene(' ')
+    let scene = Liquid.create(192, 96)
+    assert render.blood.Simulation.event(mut scene, .Key { key: .Char('g') }) is .Redraw
+    assert render.blood.Simulation.event(mut scene, .Key { key: .Left }) is .Redraw
+    assert render.blood.Simulation.event(mut scene, .Key { key: .Char(' ') }) is .Redraw
     assert scene.fluid.gravity && scene.cursor.x < 384.0 && !scene.spray.is_empty()
-    scene.key_scene('r')
+    assert render.blood.Simulation.event(mut scene, .Key { key: .Char('r') }) is .Redraw
     assert !scene.fluid.gravity && scene.cursor.x == 384.0 && scene.spray.is_empty()
 }
