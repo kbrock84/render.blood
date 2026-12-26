@@ -2,6 +2,15 @@
 
 A real-time renderer for interactive terminal applications written in Blood, with optional GPU acceleration and a CPU fallback. Draw to an RGB canvas, shade a scalar field, or rasterize 3D triangles. The runtime handles keyboard and mouse events, resizing and frame delivery through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).
 
+[Architecture and flow diagrams](docs/diagrams/README.md)
+
+<details>
+<summary>View the architecture in Braki</summary>
+
+[![Architecture and data flow](docs/diagrams/architecture.braki.svg)](docs/diagrams/architecture.braki)
+
+</details>
+
 ## Examples
 
 ### [Interactive liquid](examples/liquid)
