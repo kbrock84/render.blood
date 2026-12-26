@@ -94,3 +94,22 @@ test "cached native text survives animation and invalidates on grid resize" {
     c.cached(66u32,paint_glyph,false)
     assert c.cells.glyphs[1] & 0xffffffff == 66
 }
+
+test "wrapped ANSI labels respect terminal row and column boundaries" {
+    let c = Canvas.create(40,40,40.0)
+    configure_cells(mut c,4,2)
+    let font = default_font()
+    let style = TextStyle { height: 8.0, wrap: true }
+    c.text_box(font,rect(0.0,0.0,40.0,40.0),"AA\nBB",style)
+    assert c.cells.glyphs[0] & 0xffffffff == 'A'
+    assert c.cells.glyphs[4] & 0xffffffff == 'B'
+    c.background(0)
+    c.text_box(font,rect(0.0,0.0,40.0,40.0),"12345",style)
+    assert c.cells.glyphs[3] & 0xffffffff == '4'
+    assert c.cells.glyphs[4] & 0xffffffff == '5'
+    c.background(0)
+    c.text_box(font,rect(10.0,10.0,20.0,20.0),"ABC",style)
+    assert c.cells.glyphs[1] & 0xffffffff == 'A'
+    assert c.cells.glyphs[2] & 0xffffffff == 'B'
+    assert c.cells.glyphs[5] == 0
+}
