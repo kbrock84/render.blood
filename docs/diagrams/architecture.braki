@@ -1,0 +1,24 @@
+diagram[render.blood   /   From input to pixels](down dark)
+scene = group[01    Scene](row gap 46 red) {
+  input = terminal[Terminal events | Keys, mouse and size](round red 216x74)
+  tick = [Update | Time and interaction](round red 216x74)
+  frame = [Draw | Scene callback](round red 216x74)
+  {input} > {tick} > {frame}
+}
+choice = [Backend | Choose a draw path](round purple 224x72)
+gpu = [GPU | Field or glass work](round purple 224x72)
+cpu = [CPU | Software callback](round purple 224x72)
+canvas = [Canvas | RGB pixels](round teal 224x72)
+pack = [Kitty encoder | Image transport](round teal 224x72)
+display = monitor[Terminal | Present the frame](round teal 224x72)
+grid(gap 84x60) {
+  {choice}, {gpu}, .
+  {cpu}, {canvas}, .
+  ., {pack}, {display}
+}
+{scene} > {choice}
+{choice} -device> {gpu}
+{choice} -software> {cpu}
+{gpu} -retry> {cpu}
+{gpu} -success> {canvas}
+{cpu} > {canvas} > {pack} > {display}
