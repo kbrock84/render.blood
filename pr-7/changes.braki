@@ -1,0 +1,11 @@
+diagram[Change overview   /   19 files](down dark)
+group[Changed paths    /    97bff69652](column gap 12 purple) {
+  row(gap 16) {
+    [src | 9 files](round teal 296x65)
+    [examples/braki | 8 files](round teal 296x65)
+  }
+  row(gap 16) {
+    [Root files | 1 file](round teal 296x65)
+    [tools | 1 file](round teal 296x65)
+  }
+}
