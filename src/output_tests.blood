@@ -63,3 +63,53 @@ test "virtual SIXEL pixels fit the physical cell aspect without changing wire si
     filter_rows(mut pixels,c,2)
     assert pixels.len() == 6 && pixels[0] == 128 && pixels[3] == 0
 }
+
+test "native labels use printable single-cell characters and respect opaque panels" {
+    let c = Canvas.create(120,40,120.0)
+    configure_cells(mut c,12,2)
+    let font = OutlineFont { height: 12.0 }
+    c.label(font,xy(0.0,0.0),"A\x1b\nB",14.0,0xffffff)
+    assert c.cells.glyphs[0] & 0xffffffff == 65
+    assert c.cells.glyphs[1] & 0xffffffff == 63
+    assert c.cells.glyphs[2] & 0xffffffff == 63
+    assert c.cells.glyphs[3] & 0xffffffff == 66
+    c.panel(rect(0.0,0.0,30.0,20.0),0.0,0x112233)
+    assert c.cells.glyphs[0] == 0 && c.cells.glyphs[3] != 0
+    c.background(0)
+    assert c.cells.glyphs[3] == 0
+}
+
+priv fn paint_glyph(mut c: Canvas, value: u32, endpoint: bool) {
+    c.cells.put(1,0,value,0xabcdef)
+}
+
+test "cached native text survives animation and invalidates on grid resize" {
+    let c = Canvas.create(40,20,40.0)
+    configure_cells(mut c,4,1)
+    c.cached(65u32,paint_glyph,true)
+    reset_cells(mut c.cells)
+    c.cached(66u32,paint_glyph,false)
+    assert c.cells.glyphs[1] & 0xffffffff == 65
+    configure_cells(mut c,8,1)
+    c.cached(66u32,paint_glyph,false)
+    assert c.cells.glyphs[1] & 0xffffffff == 66
+}
+
+test "wrapped ANSI labels respect terminal row and column boundaries" {
+    let c = Canvas.create(40,40,40.0)
+    configure_cells(mut c,4,2)
+    let font = default_font()
+    let style = TextStyle { height: 8.0, wrap: true }
+    c.text_box(font,rect(0.0,0.0,40.0,40.0),"AA\nBB",style)
+    assert c.cells.glyphs[0] & 0xffffffff == 'A'
+    assert c.cells.glyphs[4] & 0xffffffff == 'B'
+    c.background(0)
+    c.text_box(font,rect(0.0,0.0,40.0,40.0),"12345",style)
+    assert c.cells.glyphs[3] & 0xffffffff == '4'
+    assert c.cells.glyphs[4] & 0xffffffff == '5'
+    c.background(0)
+    c.text_box(font,rect(10.0,10.0,20.0,20.0),"ABC",style)
+    assert c.cells.glyphs[1] & 0xffffffff == 'A'
+    assert c.cells.glyphs[2] & 0xffffffff == 'B'
+    assert c.cells.glyphs[5] == 0
+}

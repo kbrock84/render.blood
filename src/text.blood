@@ -45,6 +45,11 @@ priv fn glyph_row(mut cuts: Vec<f64>, glyph: Glyph, y: f64, left: f64, scale: f6
 }
 
 pub fn Canvas.label(mut c: Canvas, font: OutlineFont, pos: V2, text: str, height: f64, hex: u32) {
+    if c.cells.cols > 0 {
+        let box = rect(0.0,0.0,c.width.to_f64()/c.scale,c.height.to_f64()/c.scale)
+        cell_line(mut c,xy(pos.x,pos.y+height*0.5),box,text,hex,.Left)
+        return
+    }
     draw_text(mut c, font, pos, text, height, hex, rect(0.0,0.0,c.width.to_f64()/c.scale,c.height.to_f64()/c.scale))
 }
 
@@ -111,7 +116,7 @@ pub struct TextStyle {
 
 // Always advance by a complete scalar, even when the first glyph is wider
 // than the box. Split long words only if there is no earlier word boundary.
-priv fn line_end(font: OutlineFont, text: str, start: u64, width: f64, style: TextStyle) -> u64 {
+priv fn line_end(font: OutlineFont, text: str, start: u64, width: f64, style: TextStyle, cells: bool = false) -> u64 {
     let i = start
     let space = start
     let total = 0.0
@@ -119,8 +124,9 @@ priv fn line_end(font: OutlineFont, text: str, start: u64, width: f64, style: Te
         let code = text.scalar_at(i)
         if code == 10 { break }
         if code == 32 { space = i }
-        total += font.glyphs[glyph_index(font,code)].advance
-        if style.wrap && total*style.height > width*font.height && i > start {
+        total += if cells { 1.0 } else { font.glyphs[glyph_index(font,code)].advance }
+        let overflow = if cells { total > width } else { total*style.height > width*font.height }
+        if style.wrap && overflow && i > start {
             if space > start { return space }
             break
         }
@@ -132,16 +138,34 @@ priv fn line_end(font: OutlineFont, text: str, start: u64, width: f64, style: Te
 /// Clip to the box. Single lines are vertically centered. Wrapped text starts at the top.
 pub fn Canvas.text_box(mut c: Canvas, font: OutlineFont, box: Rect, text: str, style: TextStyle = TextStyle {}) {
     if box.w <= 0.0 || box.h <= 0.0 || style.height <= 0.0 || font.height <= 0.0 || font.glyphs.len() < 95 { return }
-    let y = if style.wrap { box.y } else { box.y+(box.h-style.height)*0.5 }
+    let native = c.cells.cols > 0
+    let width = box.w
+    let step = style.height
+    let y = if style.wrap { box.y } else { box.y+(box.h-step)*0.5 }
+    if native && style.wrap {
+        // Match cell_line's rounded edges. Each scalar occupies one cell,
+        // and explicit or automatic line breaks always advance a whole row.
+        let a = c.cell_position(xy(box.x,box.y))
+        let b = c.cell_position(xy(box.x+box.w,box.y))
+        width = (b.x+0.5).floor()-(a.x+0.5).floor()
+        if width < 1.0 { return }
+        step = c.height.to_f64()/c.scale/c.cells.rows.to_f64()
+        // The first visible cell center can lie exactly on the top edge.
+        y = (a.y-0.5).ceil()*step
+    }
     let start = 0u64
     while start < text.len() && y < box.y+box.h {
-        let end = line_end(font, text, start, box.w, style)
+        let end = line_end(font, text, start, width, style, native)
         let line = text[start..end]
-        let gap = box.w-font.measure(line,style.height)
-        let x = match style.align { .Left => box.x, .Center => box.x+gap*0.5, .Right => box.x+gap }
-        draw_text(mut c, font, xy(x,y), line, style.height, style.color, box)
+        if native {
+            cell_line(mut c,xy(box.x,y+step*0.5),box,line,style.color,style.align)
+        } else {
+            let gap = box.w-font.measure(line,style.height)
+            let x = match style.align { .Left => box.x, .Center => box.x+gap*0.5, .Right => box.x+gap }
+            draw_text(mut c, font, xy(x,y), line, style.height, style.color, box)
+        }
         if !style.wrap { break }
-        y += style.height
+        y += step
         start = end
         if start < text.len() && (text.byte(start) == 32 || text.byte(start) == 10) { start += 1 }
     }

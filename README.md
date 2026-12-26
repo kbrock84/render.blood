@@ -38,7 +38,7 @@ The current checkout detects the output protocol for both examples and the `App`
 | `auto` (default) | Probe for Kitty graphics and SIXEL, then fall back to ANSI | Start here, including over SSH |
 | `kitty` | [Kitty graphics](https://sw.kovidgoyal.net/kitty/graphics-protocol/) with RGB frames and optional transparent updates | Kitty, Ghostty and compatible terminals |
 | `sixel` | Full pixel frames with up to 256 adaptive colors per frame | Windows Terminal with SIXEL support, including WSL |
-| `ansi` | True-color Unicode upper half-blocks, two vertical samples per cell | Alacritty or a quick preview on text terminals |
+| `ansi` | Native terminal labels over true-color Unicode half-blocks | Alacritty and text terminals |
 
 From the repository root after building, try
 
@@ -56,7 +56,9 @@ SIXEL needs accurate cell dimensions to keep pixels and pointer input aligned. I
 
 Windows Terminal [reports virtual SIXEL pixels](https://github.com/microsoft/terminal/blob/main/src/terminal/adapter/adaptDispatch.cpp#L3291-L3300). If the picture looks stretched, set `RENDER_DISPLAY_CELL` to the physical width and height of a character in screen pixels. Divide the text area's pixel dimensions (excluding padding and tabs) by its columns and rows. For example, 1694 × 1088 pixels over 121 × 34 cells gives `RENDER_DISPLAY_CELL=14x32 ./examples/braki/braki`. This changes the layout aspect while preserving the reported wire size. Recalibrate after changing fonts or zoom.
 
-SIXEL gradients can show color bands. ANSI keeps the scene interactive but loses fine detail. Use a pixel protocol for reading labels in Braki.
+SIXEL gradients can show color bands. ANSI uses the terminal font for `Canvas.label` and `Canvas.text_box` and samples the underlying RGB artwork at two vertical samples per cell. Braki uses the same graph and input handlers with native box outlines, connectors and arrows. Wider terminals leave more room for long names. Unsupported control, wide and combining characters become `?` to keep columns aligned.
+
+For custom ANSI details, `canvas.cells.cols` and `canvas.cells.rows` give the fitted grid size (zero in pixel modes). Map logical coordinates with `canvas.cell_position(point)` and write a single glyph with `canvas.cells.put(column,row,codepoint,color)`. Opaque panels and the background clear covered glyphs. The text layer is otherwise composited above the sampled artwork.
 
 ## GPU acceleration
 

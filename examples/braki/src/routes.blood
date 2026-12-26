@@ -47,11 +47,15 @@ priv fn draw_wire(mut c: render.blood.Canvas, s: Board, edge: Wire) {
     let r = route(s, edge)
     let col = intensity(accent(s.nodes[edge.a].kind), edge.light)
     let z = s.view.zoom
-    c.trace(r.path, (1.7*z).max(1.0), col)
-    c.arrowhead(r.tip, r.dir, 9.0*z, 10.0*z, col)
+    if c.cells.cols > 0 { wire_cells(mut c,s,edge,r,col) }
+    else {
+        c.trace(r.path, (1.7*z).max(1.0), col)
+        c.arrowhead(r.tip, r.dir, 9.0*z, 10.0*z, col)
+    }
     if edge.branch != 0 {
         let yes = edge.branch == 1
         let tag = tag_rect(r,z)
+        if c.cells.cols > 0 { tag = area(r.mid.x-32.0,r.mid.y-12.0,64.0,24.0) }
         c.panel(tag, 0.0, intensity(if yes { 0x1d9f86 } else { 0xc53975 }, edge.light))
         c.panel(inset(tag, 1.0), 0.0, intensity(if yes { 0x07251e } else { 0x290b21 }, edge.light))
         let tint = intensity(if yes { 0x7affd7 } else { 0xff9bc1 }, edge.light)

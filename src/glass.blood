@@ -70,6 +70,7 @@ priv fn glass_params(r: Rect, style: Glass, scale: f64) -> GlassParams {
 // Cool overhead light, a diagonal window and a split specular rim. Bloom
 // is evaluated from distance to the silhouette, without a blur framebuffer.
 pub fn Canvas.glass(mut c: Canvas, r: Rect, style: Glass) {
+    cover_cells(mut c,r)
     if r.w <= 0.0 || r.h <= 0.0 || style.zoom <= 0.0 { return }
     if prepared_glass(mut c,r,style) { return }
     let z = style.zoom
