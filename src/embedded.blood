@@ -14,6 +14,9 @@ pub struct SixelStream {
 
 pub fn SixelStream.create() -> SixelStream { SixelStream {} }
 
+/// At the terminal bottom, only complete six-pixel bands fit without
+/// scrolling. The last zero to five pixels are cropped. Leave a footer
+/// row when the full image must be visible.
 pub fn SixelStream.encode(mut stream: SixelStream, c: Canvas, v: Viewport, cw: u64, ch: u64, rows: u64) -> bool {
     stream.packet.clear()
     if cw == 0 || ch == 0 || v.cols == 0 || v.rows == 0 || v.top >= rows ||
