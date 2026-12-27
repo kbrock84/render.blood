@@ -1,0 +1,15 @@
+diagram[render.blood   /   Embedded graphics](down dark)
+host = [Editor | Input and cell geometry](round red 248x74)
+check = [Device attributes | Check for feature 4](round purple 248x74)
+canvas = [Canvas | RGB artwork](round teal 248x74)
+sixel = [SixelStream | Fit a cell rectangle](round purple 248x74)
+write = [Editor | Save and restore cursor](round red 248x74)
+grid(gap 64x58) {
+  {host}, {canvas}
+  {check}, {sixel}
+  ., {write}
+}
+{host} > {check}
+{check} -SIXEL> {sixel}
+{canvas} > {sixel}
+{sixel} > {write}

@@ -1,0 +1,27 @@
+namespace render.blood
+
+// Editors owning the decoder can pass the receive buffer and the byte
+// immediately after a DeviceAttrs event, including across partial reads.
+pub fn supports_sixel(data: [u8], end: u64) -> bool {
+    device_protocol(data,end) is .Sixel
+}
+
+// Encode without taking over terminal input, cursor state or output.
+pub struct SixelStream {
+    scratch: Sixel = Sixel {}
+    packet: str = ""
+}
+
+pub fn SixelStream.create() -> SixelStream { SixelStream {} }
+
+pub fn SixelStream.encode(mut stream: SixelStream, c: Canvas, v: Viewport, cw: u64, ch: u64, rows: u64) -> bool {
+    stream.packet.clear()
+    if cw == 0 || ch == 0 || v.cols == 0 || v.rows == 0 || v.top >= rows ||
+        v.rows > rows-v.top || rows > 65535 || v.left > 65535 || v.cols > 65535-v.left ||
+        v.cols > 8192/cw || v.rows > 8192/ch || c.width == 0 || c.height == 0 { return false }
+    let w = cw*v.cols
+    let h = ch*v.rows
+    if w*h > 8294400 { return false }
+    sixel_frame(mut stream.scratch,mut stream.packet,c,v,w,h,v.top+v.rows == rows)
+    !stream.packet.is_empty()
+}

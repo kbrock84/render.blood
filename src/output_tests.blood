@@ -113,3 +113,19 @@ test "wrapped ANSI labels respect terminal row and column boundaries" {
     assert c.cells.glyphs[2] & 0xffffffff == 'B'
     assert c.cells.glyphs[5] == 0
 }
+
+test "embedded SIXEL selects one reply and emits only the requested rectangle" {
+    let reply = "ab\x1b[?61;4;6;14;22;23;24;28;32;42c"
+    assert supports_sixel(reply,reply.len())
+    assert !supports_sixel(reply,reply.len()-1)
+    assert !supports_sixel(reply,reply.len()+1)
+    let c = Canvas.create(2,2,2.0)
+    let v = Viewport { left: 3, top: 1, cols: 2, rows: 1 }
+    let s = SixelStream.create()
+    assert s.encode(c,v,10,20,3)
+    assert s.packet.starts_with("\x1b[2;4H\x1bP0;1;0q\"1;1;20;20#")
+    assert s.encode(c,v,10,20,2)
+    assert s.packet.starts_with("\x1b[2;4H\x1bP0;1;0q\"1;1;20;18#")
+    assert !s.encode(c,v,10,20,1) && s.packet.is_empty()
+    assert !s.encode(c,v,0,20,3) && !s.encode(c,v,99999,20,3)
+}
