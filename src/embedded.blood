@@ -6,6 +6,15 @@ pub fn supports_sixel(data: [u8], end: u64) -> bool {
     device_protocol(data,end) is .Sixel
 }
 
+/// Route label and text_box to terminal cells when composing a SIXEL frame.
+/// Call before painting with the same grid size passed to encode. Position
+/// labels on solid fills, since a native glyph replaces its whole cell.
+pub fn Canvas.native_labels(mut c: Canvas, cols: u64, rows: u64) -> bool {
+    if cols == 0 || rows == 0 || cols > 262144/rows { return false }
+    configure_cells(mut c,cols,rows)
+    true
+}
+
 // Encode without taking over terminal input, cursor state or output.
 pub struct SixelStream {
     scratch: Sixel = Sixel {}
@@ -19,9 +28,11 @@ pub fn SixelStream.encode(mut stream: SixelStream, c: Canvas, v: Viewport, cw: u
     if cw == 0 || ch == 0 || v.cols == 0 || v.rows == 0 || v.top >= rows ||
         v.rows > rows-v.top || rows > 65535 || v.left > 65535 || v.cols > 65535-v.left ||
         v.cols > 8192/cw || v.rows > 8192/ch || c.width == 0 || c.height == 0 { return false }
+    if c.cells.cols != 0 && (c.cells.cols != v.cols || c.cells.rows != v.rows) { return false }
     let w = cw*v.cols
     let h = ch*v.rows
     if w*h > 8294400 || (v.top+v.rows == rows && h < 6) { return false }
     sixel_frame(mut stream.scratch,mut stream.packet,c,v,w,h,v.top+v.rows == rows)
+    if c.cells.cols > 0 { ansi_frame(mut stream.packet,c,v,true) }
     !stream.packet.is_empty()
 }

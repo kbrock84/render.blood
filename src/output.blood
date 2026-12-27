@@ -156,17 +156,26 @@ priv fn sgr(mut packet: str, which: u64, color: u64) {
     packet.push("\x1b[${which};2;${r};${g};${b}m")
 }
 
-priv fn ansi_frame(mut packet: str, c: Canvas, v: Viewport) {
+// For SIXEL, only overwrite the exact runs of native text. A space or
+// half-block in any other cell would erase the artwork underneath it.
+priv fn ansi_frame(mut packet: str, c: Canvas, v: Viewport, labels_only: bool = false) {
     let fg = 16777216u64
     let bg = fg
-    let col = v.left+1
+    let labels = c.cells.cols == v.cols && c.cells.rows == v.rows
     for y in 0..v.rows {
         let row = v.top+y+1
-        packet.push("\x1b[${row};${col}H")
+        let move_to = true
         for x in 0..v.cols {
+            let glyph = if labels { c.cells.glyphs[y*v.cols+x] } else { 0u64 }
+            if labels_only && glyph == 0 { move_to = true; continue }
+            if move_to {
+                if labels_only && fg == 16777216 { packet.push("\x1b[0m") }
+                let col = v.left+x+1
+                packet.push("\x1b[${row};${col}H")
+                move_to = false
+            }
             let top = cell_rgb(c,x,2*y,v.cols,2*v.rows)
             let bottom = cell_rgb(c,x,2*y+1,v.cols,2*v.rows)
-            let glyph = if c.cells.cols == v.cols && c.cells.rows == v.rows { c.cells.glyphs[y*v.cols+x] } else { 0u64 }
             if glyph != 0 {
                 // Blend the two background halves without carrying between channels.
                 bottom = (top & bottom)+(((top ^ bottom) & 0xfefefe)>>1)
@@ -178,5 +187,5 @@ priv fn ansi_frame(mut packet: str, c: Canvas, v: Viewport) {
             else { let _ = packet.push_scalar((glyph & 0xffffffff).to_u32()) }
         }
     }
-    packet.push("\x1b[0m")
+    if fg != 16777216 { packet.push("\x1b[0m") }
 }
