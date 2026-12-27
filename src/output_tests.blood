@@ -127,6 +127,7 @@ test "embedded SIXEL selects one reply and emits only the requested rectangle" {
     assert s.encode(c,v,10,20,2)
     assert s.packet.starts_with("\x1b[2;4H\x1bP0;1;0q\"1;1;20;18#")
     assert !s.encode(c,v,10,20,1) && s.packet.is_empty()
+    assert !s.encode(c,v,10,5,2) && s.packet.is_empty()
     assert !s.encode(c,v,0,20,3) && !s.encode(c,v,99999,20,3)
 }
 
