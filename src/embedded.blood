@@ -21,7 +21,7 @@ pub fn SixelStream.encode(mut stream: SixelStream, c: Canvas, v: Viewport, cw: u
         v.cols > 8192/cw || v.rows > 8192/ch || c.width == 0 || c.height == 0 { return false }
     let w = cw*v.cols
     let h = ch*v.rows
-    if w*h > 8294400 { return false }
+    if w*h > 8294400 || (v.top+v.rows == rows && h < 6) { return false }
     sixel_frame(mut stream.scratch,mut stream.packet,c,v,w,h,v.top+v.rows == rows)
     !stream.packet.is_empty()
 }
