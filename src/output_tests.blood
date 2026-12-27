@@ -226,3 +226,26 @@ test "a canvas can return to bitmap lettering after native SIXEL text" {
     assert c.rgb != blank
     assert s.encode(c,v,10,20,2) && s.packet.ends_with("\x1b\\")
 }
+
+test "embedded clients can draw at screen aspect and encode at wire size" {
+    let wire = reported_cell("\x1b[6;20;10t",121,34)
+    let area = reported_cell("\x1b[4;680;1210t",121,34)
+    assert wire.x == 10.0 && wire.y == 20.0 && area.x == wire.x && area.y == wire.y
+    assert reported_cell("\x1b[4;680;1210t",0,34).x == 0.0
+    assert reported_cell("\x1b[6;20;10tq",121,34).x == 0.0
+    let layout = sixel_layout_cell(wire,cell_override("14x32"))
+    assert layout.x == wire.x && (layout.y*14.0-320.0).abs() < 0.001
+    assert sixel_layout_cell(wire,cell_override("invalid")).y == wire.y
+    let c = Canvas.create(10,23,10.0)
+    let v = Viewport {left:1,top:2,cols:1,rows:1}
+    assert c.native_labels(1,1)
+    c.cells.put(0,0,'X',0xffffff)
+    c.rgb[10*3] = 255
+    let s = SixelStream.create()
+    assert s.encode(c,v,10,20,4)
+    let nearest = s.packet.clone()
+    assert s.encode(c,v,10,20,4,true)
+    assert s.packet.starts_with("\x1b[3;2H\x1bP0;1;0q\"1;1;10;20#")
+    assert s.packet != nearest && s.packet.ends_with("X\x1b[0m")
+    assert s.encode(c,v,10,20,4) && s.packet == nearest
+}

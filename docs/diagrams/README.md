@@ -26,6 +26,10 @@ The host owns the terminal. Pass a completed device attributes event to `support
 
 To keep type sharp when a terminal scales SIXEL images, enable `canvas.native_labels(view.cols, view.rows)` before drawing. Put `label` or `text_box` over solid fills. The encoder writes the artwork first, then replaces just the labeled cells with terminal text. Use the same grid dimensions at encode time. Clear the canvas with `background` before each redraw. Native labels stay enabled across frames. Call `canvas.bitmap_labels()` before repainting the same canvas for Kitty or bitmap-only SIXEL.
 
+Use `tty_cell(size)` for PTY dimensions, `reported_cell(reply, cols, rows)` for a complete CSI 16 t or 14 t reply, and `cell_override(text)` for an explicit size. An unavailable measurement gives `(0, 0)`. Windows Terminal reports virtual pixels even when the physical cells are taller.
+
+For a vector drawing, call `sixel_layout_cell(wire, display)` with the protocol measurement and the physical cell size (for example, from `RENDER_DISPLAY_CELL`). Multiply the result by the viewport dimensions and round to size the canvas. Keep the original wire cell dimensions for `encode` and pass `true` as the last argument to filter rows at matching width. Leave that argument out for nearest-neighbor pixel art.
+
 The bottom edge of the terminal only fits complete SIXEL bands of six pixels. Bitmap frames can lose up to five pixels there. With native labels, `encode` rejects a cropped frame so that subsequent images can always cover the previous text. Leave a footer row or choose a height divisible by six.
 
 [![The editor detects SIXEL and places an encoded canvas in its own terminal grid.](embedded.braki.svg)](embedded.braki)

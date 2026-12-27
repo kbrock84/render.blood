@@ -1,16 +1,21 @@
 diagram[render.blood   /   Embedded graphics](down dark)
-host = [Editor | Input and cell geometry](round red 248x74)
+host = [Editor | Decode terminal events](round red 248x74)
 check = [Device attributes | Check for feature 4](round purple 248x74)
+metrics = [Cell measurements | PTY or CSI replies](round red 248x74)
+layout = [Drawing size | Physical cell aspect](round purple 248x74)
 canvas = [Canvas | Native or bitmap labels](round teal 248x74)
-sixel = [SixelStream | Whole bands at the bottom](round purple 248x74)
+sixel = [SixelStream | Encode at wire size](round purple 248x74)
 labels = [Native text | Require full image height](round teal 248x74)
 write = [Editor | Save and restore cursor](round red 248x74)
 grid(gap 64x58) {
-  {host}, {canvas}
+  {host}, {metrics}
+  ., {layout}
+  ., {canvas}
   {check}, {sixel}
   ., {labels}
   ., {write}
 }
+{host} > {metrics} > {layout} > {canvas}
 {host} > {check}
 {check} -SIXEL> {sixel}
 {canvas} > {sixel}
