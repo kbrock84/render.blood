@@ -35,7 +35,9 @@ pub fn PixelStream.erase(mut stream: PixelStream) -> str {
 
 // Crop only on exact cell boundaries. Other placements (fractional cells,
 // capped rasters, or unknown geometry) can introduce sampling seams.
-pub fn PixelStream.present(mut stream: PixelStream, c: Canvas, v: Viewport) {
+// Request an opaque crop for scaled sprites. Filtering a sparse alpha mask
+// separately from its retained base can expose the silhouette of an old pose.
+pub fn PixelStream.present(mut stream: PixelStream, c: Canvas, v: Viewport, opaque: bool = false) {
     let r = c.patch
     if stream.current == 0 || stream.base.len() != c.rgb.len() || r.w <= 0.0 || r.h <= 0.0 || v.rows == 0 || v.cols == 0 ||
         c.width == 0 || c.height == 0 || c.width % v.cols != 0 || c.height % v.rows != 0 {
@@ -65,7 +67,7 @@ pub fn PixelStream.present(mut stream: PixelStream, c: Canvas, v: Viewport) {
         let start = (y*c.width+x0*cw)*3
         for x in 0..w {
             let i = start + x*3
-            if c.rgb[i] == stream.base[i] && c.rgb[i+1] == stream.base[i+1] && c.rgb[i+2] == stream.base[i+2] {
+            if !opaque && c.rgb[i] == stream.base[i] && c.rgb[i+1] == stream.base[i+1] && c.rgb[i+2] == stream.base[i+2] {
                 stream.pixels[out] = 0
                 stream.pixels[out+1] = 0
                 stream.pixels[out+2] = 0

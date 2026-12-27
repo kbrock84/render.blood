@@ -129,3 +129,21 @@ test "embedded SIXEL selects one reply and emits only the requested rectangle" {
     assert !s.encode(c,v,10,20,1) && s.packet.is_empty()
     assert !s.encode(c,v,0,20,3) && !s.encode(c,v,99999,20,3)
 }
+
+test "scaled Kitty patches can cover the old pose without transparent holes" {
+    let c = Canvas.create(40,20,40.0)
+    let s = PixelStream.create(59)
+    let v = Viewport { left: 2, top: 1, cols: 4, rows: 2 }
+    c.background(0x123456)
+    c.animate = true
+    s.present(c,v)
+    c.damage(rect(0.0,0.0,8.0,8.0))
+    c.rgb[0] = 255
+    s.present(c,v)
+    assert s.pixels[3] == 255 && s.pixels[7] == 0
+    s.present(c,v,true)
+    assert s.pixels.len() == 400 && s.pixels[0] == 255
+    assert s.pixels[4] == 18 && s.pixels[5] == 52 && s.pixels[6] == 86
+    for i in 0..100u64 { assert s.pixels[i*4+3] == 255 }
+    assert s.base[0] == 18 && s.current == 59 && s.overlay == 62
+}

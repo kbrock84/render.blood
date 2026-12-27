@@ -18,6 +18,8 @@ The [protocol selection change](https://github.com/kbrock84/render.blood/pull/6)
 
 [Full-size SVG](protocols.braki.svg)
 
+For scaled sprites, use `stream.present(canvas, viewport, true)`. This replaces the entire changed rectangle, including the background between changed pixels. It keeps the old pose from showing through when a terminal smooths the overlay and the original image separately. Sparse transparency remains the default for other scenes.
+
 ## Embedding SIXEL in an editor
 
 The host owns the terminal. Pass a completed device attributes event to `supports_sixel`, then call `SixelStream.encode` with the canvas, viewport, measured cell width and height, and terminal row count. On success, save the cursor, write `stream.packet` and restore the cursor. If encoding returns false the packet is empty. Repaint the covered cells when moving or hiding an image.
