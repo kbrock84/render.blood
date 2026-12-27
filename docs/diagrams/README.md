@@ -18,7 +18,7 @@ The [protocol selection change](https://github.com/kbrock84/render.blood/pull/6)
 
 [Full-size SVG](protocols.braki.svg)
 
-For scaled sprites, use `stream.present(canvas, viewport, true)`. This replaces the entire changed rectangle, including the background between changed pixels. It keeps the old pose from showing through when a terminal smooths the overlay and the original image separately. Sparse transparency remains the default for other scenes.
+For scaled sprites, use `stream.present(canvas, viewport, true)`. The renderer adds one source pixel on each side before rounding to whole cells. This covers neighboring pixels affected by scaling and fills gaps inside the patch. When the expanded patch covers more than half the viewport, the renderer sends a new base image. Sparse transparency remains the default for other scenes.
 
 ## Embedding SIXEL in an editor
 

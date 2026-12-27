@@ -4,7 +4,7 @@ pick = [Select protocol | RENDER_PROTOCOL or automatic detection](round red 366x
 kitty = [Kitty | Image transport](round purple 222x74)
 sixel = [SIXEL | Palette transport](round purple 222x74)
 ansi = [ANSI | Text transport](round purple 222x74)
-pixels = [RGB pixels | Sparse or opaque patches](round teal 222x74)
+pixels = [Kitty patches | Pad opaque crops by 1 px](round teal 222x74)
 palette = [Adaptive palette | Up to 256 colors](round teal 222x74)
 cells = [True-color half blocks | Native text overlay](round teal 222x74)
 grid(gap 42x60) {

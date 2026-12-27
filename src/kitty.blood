@@ -47,10 +47,13 @@ pub fn PixelStream.present(mut stream: PixelStream, c: Canvas, v: Viewport, opaq
     }
     let cw = c.width/v.cols
     let ch = c.height/v.rows
-    let x0 = bound_index(r.x*c.scale,c.width)/cw
-    let y0 = bound_index(r.y*c.scale,c.height)/ch
-    let x1 = bound_index(((r.x+r.w)*c.scale/cw.to_f64()).ceil(),v.cols)
-    let y1 = bound_index(((r.y+r.h)*c.scale/ch.to_f64()).ceil(),v.rows)
+    // A scaled pixel on the edge can affect the neighboring cell. Include
+    // one source pixel on each side before rounding an opaque crop to cells.
+    let pad = if opaque { 1.0 } else { 0.0 }
+    let x0 = bound_index(r.x*c.scale-pad,c.width)/cw
+    let y0 = bound_index(r.y*c.scale-pad,c.height)/ch
+    let x1 = bound_index((((r.x+r.w)*c.scale+pad)/cw.to_f64()).ceil(),v.cols)
+    let y1 = bound_index((((r.y+r.h)*c.scale+pad)/ch.to_f64()).ceil(),v.rows)
     if x0 >= x1 || y0 >= y1 || (x1-x0)*(y1-y0)*2 > v.cols*v.rows {
         stream.encode(c,v)
         if c.animate { stream.base = c.rgb.clone() }
