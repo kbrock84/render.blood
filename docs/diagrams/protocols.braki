@@ -1,0 +1,18 @@
+diagram[render.blood   /   Terminal output in review](down dark)
+
+pick = [Select protocol | RENDER_PROTOCOL or automatic detection](round red 366x78)
+kitty = [Kitty | Image transport](round purple 222x74)
+sixel = [SIXEL | Palette transport](round purple 222x74)
+ansi = [ANSI | Text transport](round purple 222x74)
+pixels = [RGB pixels | Optional frame updates](round teal 222x74)
+palette = [Adaptive palette | Up to 256 colors](round teal 222x74)
+cells = [True-color half blocks | Native text overlay](round teal 222x74)
+grid(gap 42x60) {
+  ., {pick}, .
+  {kitty}, {sixel}, {ansi}
+  {pixels}, {palette}, {cells}
+}
+{pick} > {kitty}, {sixel}, {ansi}
+{kitty} > {pixels}
+{sixel} > {palette}
+{ansi} > {cells}
