@@ -195,3 +195,34 @@ test "embedded SIXEL paints only the native label cells after the image" {
     c.background(0)
     assert s.encode(c,v,10,20,6) && s.packet.ends_with("\x1b\\")
 }
+
+test "native labels require a full SIXEL repaint at the bottom edge" {
+    let c = Canvas.create(80,40,80.0)
+    let s = SixelStream.create()
+    let v = Viewport {left:0,top:1,cols:8,rows:4}
+    assert c.native_labels(v.cols,v.rows)
+    c.cells.put(0,3,'A',0xffffff)
+    assert s.encode(c,v,10,2,6) && s.packet.ends_with("A\x1b[0m")
+    // At the bottom, eight pixels would become six, leaving row four uncovered.
+    assert !s.encode(c,v,10,2,5) && s.packet.is_empty()
+    assert s.encode(c,v,10,3,5) && s.packet.ends_with("A\x1b[0m")
+    c.background(0)
+    assert !s.encode(c,v,10,2,5) && s.packet.is_empty()
+    assert s.encode(c,v,10,3,5) && s.packet.ends_with("\x1b\\")
+}
+
+test "a canvas can return to bitmap lettering after native SIXEL text" {
+    let c = Canvas.create(80,40,80.0)
+    let font = default_font()
+    let v = Viewport {left:0,top:0,cols:8,rows:2}
+    let s = SixelStream.create()
+    assert c.native_labels(v.cols,v.rows)
+    c.label(font,xy(0.0,0.0),"XYZ",16.0,0xffffff)
+    assert s.encode(c,v,10,20,3) && s.packet.ends_with("XYZ\x1b[0m")
+    c.background(0)
+    c.bitmap_labels()
+    let blank = c.rgb.clone()
+    c.label(font,xy(0.0,0.0),"XYZ",16.0,0xffffff)
+    assert c.rgb != blank
+    assert s.encode(c,v,10,20,2) && s.packet.ends_with("\x1b\\")
+}

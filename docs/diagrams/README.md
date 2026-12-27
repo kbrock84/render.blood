@@ -24,7 +24,9 @@ For scaled sprites, use `stream.present(canvas, viewport, true)`. The renderer a
 
 The host owns the terminal. Pass a completed device attributes event to `supports_sixel`, then call `SixelStream.encode` with the canvas, viewport, measured cell width and height, and terminal row count. On success, save the cursor, write `stream.packet` and restore the cursor. If encoding returns false the packet is empty. Repaint the covered cells when moving or hiding an image.
 
-To keep type sharp when a terminal scales SIXEL images, enable `canvas.native_labels(view.cols, view.rows)` before drawing. Put `label` or `text_box` over solid fills. The encoder writes the artwork first, then replaces just the labeled cells with terminal text. Use the same grid dimensions at encode time. Clear the canvas with `background` before each redraw. Omit the call for a pure bitmap.
+To keep type sharp when a terminal scales SIXEL images, enable `canvas.native_labels(view.cols, view.rows)` before drawing. Put `label` or `text_box` over solid fills. The encoder writes the artwork first, then replaces just the labeled cells with terminal text. Use the same grid dimensions at encode time. Clear the canvas with `background` before each redraw. Native labels stay enabled across frames. Call `canvas.bitmap_labels()` before repainting the same canvas for Kitty or bitmap-only SIXEL.
+
+The bottom edge of the terminal only fits complete SIXEL bands of six pixels. Bitmap frames can lose up to five pixels there. With native labels, `encode` rejects a cropped frame so that subsequent images can always cover the previous text. Leave a footer row or choose a height divisible by six.
 
 [![The editor detects SIXEL and places an encoded canvas in its own terminal grid.](embedded.braki.svg)](embedded.braki)
 
