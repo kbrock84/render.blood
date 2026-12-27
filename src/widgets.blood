@@ -10,6 +10,7 @@ pub fn Rect.contains(r: Rect, p: V2) -> bool {
 
 pub fn Canvas.panel(mut c: Canvas, r: Rect, radius: f64, hex: u32, opacity: f64 = 1.0) {
     if r.w <= 0.0 || r.h <= 0.0 || opacity <= 0.0 { return }
+    if opacity >= 1.0 { cover_cells(mut c,r) }
     let a = xy(r.x, r.y).times(c.scale)
     let b = xy(r.x + r.w, r.y + r.h).times(c.scale)
     let rad = radius.max(0.0).min(r.w.min(r.h) * 0.5) * c.scale

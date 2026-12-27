@@ -55,7 +55,7 @@ pub fn Board.toggle_code(mut s: Board) {
 
 pub fn Board.page(mut s: Board, down: bool) {
     let lines = s.nodes.len() + s.wires.len() + 3
-    if down && s.scroll + 19 < lines { s.scroll += 1 }
+    if down && s.scroll + s.page_size < lines { s.scroll += 1 }
     if !down && s.scroll > 0 { s.scroll -= 1 }
 }
 

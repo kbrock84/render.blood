@@ -1,0 +1,87 @@
+namespace render.blood
+
+/// Native glyphs over the sampled ANSI background. Empty on pixel terminals.
+/// Coordinates are zero-based cells within the fitted viewport.
+pub struct CellGrid {
+    cols: u64 = 0
+    rows: u64 = 0
+    priv glyphs: Vec<u64> = []
+}
+
+priv fn configure_cells(mut c: Canvas, cols: u64, rows: u64) {
+    if c.cells.cols == cols && c.cells.rows == rows { return }
+    c.cells = CellGrid { cols, rows, glyphs: Vec.filled<u64>(cols*rows,0) }
+    c.cache = FrameCache {}
+}
+
+priv fn reset_cells(mut g: CellGrid) {
+    for i in 0..g.glyphs.len() { g.glyphs[i] = 0 }
+}
+
+// A glyph occupies exactly one terminal cell. Never forward control
+// sequences or let combining/wide scalars change adjacent cells.
+priv fn safe_glyph(code: u32) -> u32 {
+    if code >= 32 && code < 127 { return code }
+    if code < 160 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ||
+        (code >= 0x2028 && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) { return '?' }
+    if std.text.char_width(std.text.Char(code)) == 1 { code } else { '?' }
+}
+
+pub fn CellGrid.put(mut g: CellGrid, x: u64, y: u64, code: u32, color: u32) {
+    if x >= g.cols || y >= g.rows { return }
+    g.glyphs[y*g.cols+x] = ((color.to_u64() & 0xffffff)<<32) | safe_glyph(code).to_u64()
+}
+
+/// Convert a logical point to a fractional column and row.
+pub fn Canvas.cell_position(c: Canvas, p: V2) -> V2 {
+    xy(p.x*c.scale*c.cells.cols.to_f64()/c.width.to_f64(),
+       p.y*c.scale*c.cells.rows.to_f64()/c.height.to_f64())
+}
+
+// Cover old labels when a panel is painted on top, including panned nodes.
+priv fn cover_cells(mut c: Canvas, box: Rect) {
+    if c.cells.cols == 0 { return }
+    let a = c.cell_position(xy(box.x,box.y))
+    let b = c.cell_position(xy(box.x+box.w,box.y+box.h))
+    let left = bound_index(a.x+0.5,c.cells.cols)
+    let right = bound_index(b.x+0.5,c.cells.cols)
+    let top = bound_index(a.y+0.5,c.cells.rows)
+    let bottom = bound_index(b.y+0.5,c.cells.rows)
+    for y in top..bottom {
+        for x in left..right { c.cells.glyphs[y*c.cells.cols+x] = 0 }
+    }
+}
+
+priv fn cell_line(mut c: Canvas, pos: V2, box: Rect, text: str, color: u32, align: Align) {
+    let a = c.cell_position(xy(box.x,box.y))
+    let b = c.cell_position(xy(box.x+box.w,box.y+box.h))
+    let p = c.cell_position(pos)
+    if p.y < 0.0 || p.y >= c.cells.rows.to_f64() || p.y < a.y || p.y >= b.y { return }
+    let left = (a.x+0.5).floor()
+    let right = (b.x+0.5).floor()
+    let width = (right-left).max(0.0).to_u64()
+    if width == 0 { return }
+    let n = 0u64
+    let i = 0u64
+    while i < text.len() && n <= width {
+        i += std.text.scalar_len(text.byte(i))
+        n += 1
+    }
+    let gap = (width-std.num.min(width,n)).to_f64()
+    let start = match align {
+        .Left => (p.x+0.5).floor(),
+        .Center => left+(gap*0.5).floor(),
+        .Right => left+gap,
+    }
+    i = 0
+    let x = start
+    while i < text.len() && x < right && x < c.cells.cols.to_f64() {
+        let ch = text.scalar_at(i)
+        i += std.text.scalar_len(text.byte(i))
+        if x >= left && x >= 0.0 {
+            let more = x+1.0 >= right && i < text.len()
+            c.cells.put(x.to_u64(),p.y.to_u64(),if more { 0x2026u32 } else { ch },color)
+        }
+        x += 1.0
+    }
+}

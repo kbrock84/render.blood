@@ -34,6 +34,7 @@ pub struct Canvas {
     animate: bool = false
     compute: ComputeBatch = ComputeBatch {}
     cache: FrameCache = FrameCache {}
+    cells: CellGrid = CellGrid {}
     // Set only when every change since the last full frame is inside this
     // logical rectangle (including the previous position of moving objects).
     patch: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
@@ -44,6 +45,7 @@ pub fn Canvas.create(width: u64, height: u64, logical_width: f64) -> Canvas {
 }
 
 pub fn Canvas.background(mut c: Canvas, hex: u32) {
+    reset_cells(mut c.cells)
     let color = pigment(hex)
     let red = channel(color.r)
     let green = channel(color.g)

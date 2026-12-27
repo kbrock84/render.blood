@@ -149,13 +149,51 @@ class TerminalOutput(unittest.TestCase):
         self.assertIn(b"canvas=1280x731", log)
         self.assertEqual(decode_sixel(data.split(SIXEL)[1].split(ST)[0])[:2], (1280, 640))
 
+    def test_ansi_edit_and_code_view(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        env = dict(os.environ, RENDER_PROTOCOL="ansi", RENDER_BACKEND="cpu", RENDER_CELL="")
+        size = struct.pack("HHHH", 39, 142, 1988, 1209)
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, size)
+        with subprocess.Popen([ROOT / "examples/braki/braki"], stdin=slave, stdout=slave,
+                              stderr=subprocess.PIPE, env=env) as proc:
+            def frame():
+                data = bytearray()
+                while not data.endswith(b"\x1b[0m"):
+                    if not select.select([master], [], [], 3)[0]:
+                        self.fail(f"Timed out reading ANSI frame {data[-80:]!r}")
+                    data.extend(os.read(master, 65536))
+                return re.sub(rb"\x1b\[[0-9;]*m", b"", data).decode()
+
+            try:
+                self.assertIn("Release version", frame())
+                os.write(master, b"\t\rCompile\r")
+                self.assertIn("Compile", frame())
+                os.write(master, b"t")
+                self.assertIn("n0 = io[Compile]", frame())
+                size = struct.pack("HHHH", 24, 80, 1120, 744)
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, size)
+                self.assertIn("diagram[Release pipeline]", frame())
+                os.write(master, b"\x1b[B")
+                self.assertIn("{n4:no} > {n6}", frame())
+                os.write(master, b"q")
+                self.assertEqual(proc.wait(timeout=3), 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
     def test_ansi_fallbacks_and_override(self):
         for replies, mode in [((TEXT,), "auto"), ((), "auto"), ((), "ansi"),
                               ((b"\x1b_Gi=31;EINVAL" + ST + TEXT,), "auto")]:
             with self.subTest(replies=replies, mode=mode):
                 data, log = self.render("braki", BLOCK, replies, mode)
                 self.assertIn(b"protocol: ansi", log)
-                self.assertEqual(data.count(BLOCK), 128*36)
+                plain = re.sub(rb"\x1b\[[0-9;]*m", b"", data).decode()
+                for label in ("Release version", "Review code", "Build package", "Canvas", "Code"):
+                    self.assertIn(label, plain)
+                self.assertIn("╭─", plain)
+                self.assertIn("↓", plain)
                 self.assertNotIn(SIXEL, data)
 
 

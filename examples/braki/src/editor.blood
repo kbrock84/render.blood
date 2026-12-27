@@ -43,19 +43,31 @@ priv fn sidebar(mut c: render.blood.Canvas, s: Board) {
     c.disc(a, 3.0, LILAC, 1.0)
     c.disc(b, 3.0, LILAC, 1.0)
     c.disc(d, 3.0, LILAC, 1.0)
-    c.label(s.font, pt(52.0, 115.0), "Release pipeline", 18.0, TEXT)
+    if c.cells.cols > 0 && c.cells.cols < 130 { centered(mut c,s,area(0.0,105.0,210.0,40.0),"Pipeline",18.0,TEXT) }
+    else { c.label(s.font, pt(52.0, 115.0), "Release pipeline", 18.0, TEXT) }
     c.panel(area(0.0, 166.0, 219.0, 1.0), 0.0, BORDER)
     c.label(s.font, pt(18.0, 190.0), "B L O C K S", 14.0, MUTED)
     for i in 0..8u64 {
         let r = palette(i)
         if s.tool == ADD && s.kind == i { c.panel(r, 0.0, 0x291e48) }
         highlight(mut c,s,r)
+        if c.cells.cols > 0 {
+            let n = i+1
+            let label = if i == 3 && c.cells.cols < 92 { "Subgraph" } else { block_name(i) }
+            c.text_box(s.font,r,"$n $label",render.blood.TextStyle { height: 16.0, color: TEXT })
+            continue
+        }
         icon(mut c, pt(33.0, r.y+20.0), 0.98, i)
         c.label(s.font, pt(55.0, r.y+10.0), block_name(i), 18.0, TEXT)
         let n = i+1
         centered(mut c, s, area(172.0, r.y, 26.0, 40.0), "$n", 16.0, MUTED)
     }
     c.panel(area(0.0, 581.0, 219.0, 1.0), 0.0, BORDER)
+    if c.cells.cols > 0 && c.cells.cols < 105 {
+        c.label(s.font,pt(18.0,610.0),"Tab Next",16.0,LILAC)
+        c.label(s.font,pt(18.0,669.0),"Q Quit",16.0,LILAC)
+        return
+    }
     c.label(s.font, pt(21.0, 604.0), "Tab", 17.0, LILAC)
     c.label(s.font, pt(83.0, 604.0), "Next block", 17.0, MUTED)
     c.label(s.font, pt(21.0, 637.0), "Esc", 17.0, LILAC)
@@ -68,13 +80,18 @@ priv fn header_bar(mut c: render.blood.Canvas, s: Board) {
     c.panel(area(0.0, 0.0, 1280.0, 56.0), 0.0, 0x060609)
     c.panel(area(0.0, 55.0, 1280.0, 1.0), 0.0, BORDER)
     c.panel(area(219.0, 0.0, 1.0, 56.0), 0.0, BORDER)
-    c.label(s.font, pt(17.0, 8.0), "[", 38.0, LILAC)
-    c.label(s.font, pt(31.0, 7.0), "braki", 38.0, TEXT)
-    c.label(s.font, pt(104.0, 8.0), "]", 38.0, LILAC)
-    c.label(s.font, pt(244.0, 17.0), "Release pipeline", 20.0, TEXT)
+    let cells = c.cells.cols
+    if cells > 0 { centered(mut c,s,area(0.0,0.0,220.0,56.0),"[braki]",20.0,LILAC) }
+    else {
+        c.label(s.font, pt(17.0, 8.0), "[", 38.0, LILAC)
+        c.label(s.font, pt(31.0, 7.0), "braki", 38.0, TEXT)
+        c.label(s.font, pt(104.0, 8.0), "]", 38.0, LILAC)
+    }
+    if cells == 0 || cells >= 72 { c.label(s.font, pt(244.0, 17.0), "Release pipeline", 20.0, TEXT) }
     let nodes = s.nodes.len()
     let wires = s.wires.len()
-    c.label(s.font, pt(969.0, 18.0), "$nodes blocks    /    $wires links", 17.0, MUTED)
+    if cells == 0 { c.label(s.font, pt(969.0, 18.0), "$nodes blocks    /    $wires links", 17.0, MUTED) }
+    else if cells >= 110 { centered(mut c,s,area(937.0,0.0,230.0,56.0),"$nodes blocks / $wires links",17.0,MUTED) }
     chrome(mut c,area(561.0,7.0,194.0,42.0))
     for i in 0..2u64 {
         let active = s.code == (i == 1)
@@ -84,28 +101,31 @@ priv fn header_bar(mut c: render.blood.Canvas, s: Board) {
             c.panel(area(r.x+4.0, r.y+36.0, r.w-8.0, 2.0), 1.0, LILAC)
         }
         highlight(mut c,s,r)
-        centered(mut c, s, r, if i == 0 { "Canvas" } else { "</>  Code" }, 18.0, if active { 0xcdbaff } else { MUTED })
+        centered(mut c, s, r, if i == 0 && cells > 0 && cells < 90 { "Graph" } else if i == 0 { "Canvas" } else if cells > 0 { "Code" } else { "</>  Code" }, 18.0, if active { 0xcdbaff } else { MUTED })
     }
     let motion = motion_button()
     chrome(mut c,motion)
     highlight(mut c,s,motion)
     c.disc(pt(motion.x+14.0,28.0),3.2,if s.still { MUTED } else { LILAC },1.0)
-    c.label(s.font,pt(motion.x+26.0,19.0),if s.still { "Still   M" } else { "Motion   M" },16.0,TEXT)
+    if cells > 0 { centered(mut c,s,motion,if s.still { "Still" } else { "Motion" },16.0,TEXT) }
+    else { c.label(s.font,pt(motion.x+26.0,19.0),if s.still { "Still   M" } else { "Motion   M" },16.0,TEXT) }
     c.panel(fit_button(), 0.0, if fit_button().contains(s.mouse) { 0xcdbaff } else { LILAC })
-    centered(mut c, s, fit_button(), "Fit   F", 18.0, 0x160e28)
+    centered(mut c, s, fit_button(), if cells > 0 { "Fit" } else { "Fit   F" }, 18.0, 0x160e28)
 }
 
 priv fn controls(mut c: render.blood.Canvas, s: Board) {
     chrome(mut c, area(242.0, 659.0, 208.0, 42.0))
     let percent = (s.view.zoom*100.0+0.5).to_u64()
     for i in 0..4u64 {
-        let name = match i { 0 => "-", 1 => "$percent%", 2 => "+", _ => "Fit" }
+        let name = match i { 0 => "-", 1 => if c.cells.cols > 0 && c.cells.cols < 110 { "$percent" } else { "$percent%" }, 2 => "+", _ => "Fit" }
         highlight(mut c,s,zoom_button(i))
         centered(mut c, s, zoom_button(i), name, if i == 0 || i == 2 { 24.0 } else { 16.0 }, TEXT)
     }
     chrome(mut c, area(537.0, 659.0, 430.0, 42.0))
     for i in 0..5u64 {
-        let name = match i { 0 => "Select", 1 => "Pan", 2 => "Connect", 3 => "Rename", _ => "Delete" }
+        let name = if c.cells.cols > 0 && c.cells.cols < 120 {
+            match i { 0 => "Sel", 1 => "Pan", 2 => "Link", 3 => "Edit", _ => "Del" }
+        } else { match i { 0 => "Select", 1 => "Pan", 2 => "Connect", 3 => "Rename", _ => "Delete" } }
         let active = if s.editing { i == 3 } else { s.tool == i && i <= 2 }
         if active {
             let slot = inset(tool_button(i), 4.0)
@@ -161,6 +181,16 @@ pub fn Board.line(s: Board, i: u64) -> str {
 
 priv fn code_view(mut c: render.blood.Canvas, s: Board) {
     c.label(s.font, pt(260.0, 85.0), "release-pipeline.braki", 23.0, TEXT)
+    if c.cells.cols > 0 {
+        let start = c.cell_position(pt(260.0,137.0))
+        for i in s.scroll..std.num.min(s.scroll+s.page_size,s.nodes.len()+s.wires.len()+3) {
+            let line = s.line(i)
+            let num = i+1
+            let y = (start.y.floor()+(i-s.scroll).to_f64()+0.5)*c.height.to_f64()/c.scale/c.cells.rows.to_f64()
+            c.label(s.font,pt(260.0,y-8.0),"$num  $line",16.0,if i == 0 { LILAC } else { TEXT })
+        }
+        return
+    }
     c.label(s.font, pt(950.0, 88.0), "Read only     /     T to return to canvas", 17.0, MUTED)
     for i in s.scroll..std.num.min(s.scroll+19, s.nodes.len()+s.wires.len()+3) {
         let y = 137.0 + (i-s.scroll).to_f64()*29.0

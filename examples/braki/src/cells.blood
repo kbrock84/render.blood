@@ -1,0 +1,118 @@
+namespace braki
+
+// Use the same sockets, bends and hit regions as the pixel renderer.
+priv fn mark(mut g: render.blood.CellGrid, x: f64, y: f64, code: u32, color: u32) {
+    if x >= 0.0 && y >= 0.0 && x < g.cols.to_f64() && y < g.rows.to_f64() {
+        g.put(x.to_u64(),y.to_u64(),code,color)
+    }
+}
+
+priv fn horizontal(mut g: render.blood.CellGrid, a: f64, b: f64, y: f64, color: u32) {
+    let lo = render.blood.bound_index(a.min(b)+1.0,g.cols)
+    let hi = render.blood.bound_index(a.max(b),g.cols)
+    for x in lo..hi { mark(mut g,x.to_f64(),y,0x2500,color) }
+}
+
+priv fn vertical(mut g: render.blood.CellGrid, x: f64, a: f64, b: f64, color: u32) {
+    let lo = render.blood.bound_index(a.min(b)+1.0,g.rows)
+    let hi = render.blood.bound_index(a.max(b),g.rows)
+    for y in lo..hi { mark(mut g,x,y.to_f64(),0x2502,color) }
+}
+
+priv fn corner(right: bool, down: bool) -> u32 {
+    if down { if right { 0x256d } else { 0x256e } }
+    else { if right { 0x2570 } else { 0x256f } }
+}
+
+// Round once for both the card outline and its wire endpoints.
+priv fn outline(c: render.blood.Canvas, r: render.blood.Rect) -> render.blood.Rect {
+    let a = c.cell_position(pt(r.x,r.y))
+    let b = c.cell_position(pt(r.x+r.w,r.y+r.h))
+    let l = (a.x+0.5).floor()
+    let mid = ((a.y+b.y)*0.5).floor()
+    let radius = if b.y-a.y >= 1.8 { ((b.y-a.y-1.0)*0.5+0.5).floor().max(1.0) } else { 0.0 }
+    area(l,mid-radius,((b.x+0.5).floor()-l).max(1.0),radius*2.0+1.0)
+}
+
+priv fn wire_cells(mut c: render.blood.Canvas, s: Board, edge: Wire, r: Route, col: u32) {
+    if r.path.points.is_empty() { return }
+    let src = outline(c,s.card(edge.a))
+    let dst = outline(c,s.card(edge.b))
+    let a = c.cell_position(r.path.points[0])
+    let m = c.cell_position(r.mid)
+    let b = c.cell_position(r.tip)
+    let x = a.x.floor()
+    let y = a.y.floor()
+    let u = b.x.floor()
+    let v = b.y.floor()
+    if r.dir.x != 0.0 {
+        let bend = m.x.floor()
+        x = if r.dir.x > 0.0 { src.x+src.w-1.0 } else { src.x }
+        u = if r.dir.x > 0.0 { dst.x-1.0 } else { dst.x+dst.w }
+        y = y.max(src.y).min(src.y+src.h-1.0)
+        v = v.max(dst.y).min(dst.y+dst.h-1.0)
+        if y == v { horizontal(mut c.cells,x,u,y,col) }
+        else {
+            horizontal(mut c.cells,x,bend,y,col)
+            vertical(mut c.cells,bend,y,v,col)
+            horizontal(mut c.cells,bend,u,v,col)
+            mark(mut c.cells,bend,y,corner(x>bend,v>y),col)
+            mark(mut c.cells,bend,v,corner(u>bend,y>v),col)
+        }
+        mark(mut c.cells,u,v,if r.dir.x > 0.0 { 0x2192 } else { 0x2190 },col)
+    } else {
+        let bend = m.y.floor()
+        y = if r.dir.y > 0.0 { src.y+src.h-1.0 } else { src.y }
+        v = if r.dir.y > 0.0 { dst.y-1.0 } else { dst.y+dst.h }
+        if x == u { vertical(mut c.cells,x,y,v,col) }
+        else {
+            vertical(mut c.cells,x,y,bend,col)
+            horizontal(mut c.cells,x,u,bend,col)
+            vertical(mut c.cells,u,bend,v,col)
+            mark(mut c.cells,x,bend,corner(u>x,y>bend),col)
+            mark(mut c.cells,u,bend,corner(x>u,v>bend),col)
+        }
+        mark(mut c.cells,u,v,if r.dir.y > 0.0 { 0x2193 } else { 0x2191 },col)
+    }
+}
+
+priv fn card_cells(mut c: render.blood.Canvas, s: Board, r: render.blood.Rect, name: str, col: u32, active: bool) {
+    let box = outline(c,r)
+    let l = box.x
+    let t = box.y
+    let right = box.x+box.w-1.0
+    let bottom = box.y+box.h-1.0
+    let caption = if active && s.editing { "$name|" } else { name.clone() }
+    let width = box.w.to_u64()
+    let framed = width >= 6 && box.h >= 3.0
+    let ink = if active { TEXT } else { col }
+    if framed {
+        horizontal(mut c.cells,l,right,t,col)
+        horizontal(mut c.cells,l,right,bottom,col)
+        vertical(mut c.cells,l,t,bottom,col)
+        vertical(mut c.cells,right,t,bottom,col)
+        mark(mut c.cells,l,t,corner(true,true),col)
+        mark(mut c.cells,right,t,corner(false,true),col)
+        mark(mut c.cells,l,bottom,corner(true,false),col)
+        mark(mut c.cells,right,bottom,corner(false,false),col)
+    }
+    let available = if framed { width-2 } else { width }
+    if label_length(caption) > available && !active && !framed {
+        for i in 1..caption.len() {
+            if caption.byte(i) == 32 && label_length(caption[0..i]) <= available && label_length(caption[i+1..caption.len()]) <= available {
+                let offset = c.height.to_f64()/c.scale/c.cells.rows.to_f64()
+                centered(mut c,s,r,caption[0..i],16.0,ink)
+                centered(mut c,s,area(r.x,r.y+offset,r.w,r.h),caption[i+1..caption.len()],16.0,ink)
+                return
+            }
+        }
+    }
+    let pad = if framed { r.w/box.w } else { 0.0 }
+    if active && s.editing && label_length(caption) > available {
+        let start = caption.len()
+        for j in 0..available { start = std.text.floor_char_boundary(caption,start-1) }
+        centered(mut c,s,area(r.x+pad,r.y,r.w-2.0*pad,r.h),caption[start..caption.len()],16.0,ink)
+    } else {
+        centered(mut c,s,area(r.x+pad,r.y,r.w-2.0*pad,r.h),caption,16.0,ink)
+    }
+}

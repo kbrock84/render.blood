@@ -17,6 +17,7 @@ pub struct FrameCache {
     width: u64 = 0
     scale: f64 = 0.0
     pixels: Vec<u8> = []
+    glyphs: Vec<u64> = []
     // Sparse fades store (channel index, old value) pairs. Dense fades
     // retain the old RGB buffer in previous and leave changes empty.
     changes: Vec<u64> = []
@@ -105,9 +106,12 @@ pub fn Canvas.cached<T>(mut c: Canvas, state: T, paint: fn(mut Canvas, T, bool),
         c.rgb.len() != c.cache.pixels.len() || t < c.cache.start
     c.patch = rect(0.0,0.0,0.0,0.0)
     c.cache.rebase = fresh || (t >= 1.0 && c.cache.start < 1.0)
+    // Text switches with the cached paint rather than cross-fading glyphs.
+    if !fresh && !c.cache.glyphs.is_empty() { c.cells.glyphs = c.cache.glyphs.clone() }
     if fresh {
         release_transition(mut c.cache)
         paint(mut c, state, false)
+        c.cache.glyphs = c.cells.glyphs.clone()
         c.cache.width = c.width
         c.cache.scale = c.scale
         c.cache.start = t
@@ -118,6 +122,7 @@ pub fn Canvas.cached<T>(mut c: Canvas, state: T, paint: fn(mut Canvas, T, bool),
         if c.cache.start < 1.0 && !c.cache.target {
             // A slow frame may skip directly to the endpoint.
             paint(mut c, state, true)
+            c.cache.glyphs = c.cells.glyphs.clone()
             copy_frame(mut c.cache.pixels, c.rgb)
         } else {
             if c.cache.target { release_transition(mut c.cache) }
@@ -128,6 +133,7 @@ pub fn Canvas.cached<T>(mut c: Canvas, state: T, paint: fn(mut Canvas, T, bool),
     }
     if !c.cache.target {
         paint(mut c, state, true)
+        c.cache.glyphs = c.cells.glyphs.clone()
         capture_target(mut c)
     } else if c.cache.previous.len() != c.rgb.len() {
         // A dense blend overwrites every channel, so it needs no copy.

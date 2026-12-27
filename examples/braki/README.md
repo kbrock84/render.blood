@@ -6,7 +6,7 @@ A terminal version of the release pipeline from [braki.dev](https://braki.dev/).
 
 ## Run
 
-From the root of this checkout, use Blood 0.0.20 on Linux or WSL. For readable labels, use Kitty graphics or SIXEL. The ANSI fallback shows a low-resolution preview. See [terminal output](../../README.md#terminal-output) for overrides. The 1280 × 720 logical layout scales to the terminal. A wide window gives the graph more room.
+From the root of this checkout, use Blood 0.0.20 on Linux or WSL. In Alacritty, ANSI mode uses terminal text, box outlines and arrows. Try 120 columns and 30 rows or larger. Smaller layouts shorten controls and wrap or clip long labels. See [terminal output](../../README.md#terminal-output) for overrides. The 1280 × 720 logical layout scales to the terminal. A wide window gives the graph more room.
 
 ```sh
 blood pkg fetch
@@ -17,7 +17,7 @@ blood build --release -o braki
 
 Glass panels, reflections and bloom use the GPU when available. The demo falls back to the CPU automatically. Run `RENDER_GPU_DEBUG=1 ./braki` to see the selected device or `RENDER_BACKEND=cpu ./braki` to force CPU rendering.
 
-The editor draws text from outlines at the fitted pixel resolution. If WSL or a terminal bridge hides pixel dimensions, set the cell size in physical pixels (width × height). For a 13 × 29 cell, run
+Kitty graphics and SIXEL draw text from outlines at the fitted pixel resolution. If WSL or a terminal bridge hides pixel dimensions, set the cell size in physical pixels (width × height). For a 13 × 29 cell, run
 
 ```sh
 RENDER_CELL=13x29 ./braki

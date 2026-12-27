@@ -166,9 +166,16 @@ priv fn ansi_frame(mut packet: str, c: Canvas, v: Viewport) {
         for x in 0..v.cols {
             let top = cell_rgb(c,x,2*y,v.cols,2*v.rows)
             let bottom = cell_rgb(c,x,2*y+1,v.cols,2*v.rows)
+            let glyph = if c.cells.cols == v.cols && c.cells.rows == v.rows { c.cells.glyphs[y*v.cols+x] } else { 0u64 }
+            if glyph != 0 {
+                // Blend the two background halves without carrying between channels.
+                bottom = (top & bottom)+(((top ^ bottom) & 0xfefefe)>>1)
+                top = glyph>>32
+            }
             if fg != top { sgr(mut packet,38,top); fg = top }
             if bg != bottom { sgr(mut packet,48,bottom); bg = bottom }
-            packet.push("▀")
+            if glyph == 0 { packet.push("▀") }
+            else { let _ = packet.push_scalar((glyph & 0xffffffff).to_u32()) }
         }
     }
     packet.push("\x1b[0m")
