@@ -24,7 +24,7 @@ def require(condition, message):
 
 
 def capture(name, **settings):
-    env = dict(os.environ, TERM="xterm-kitty", RENDER_GPU_DEBUG="1", RENDER_CELL="")
+    env = dict(os.environ, TERM="xterm-kitty", RENDER_PROTOCOL="kitty", RENDER_GPU_DEBUG="1", RENDER_CELL="")
     env.pop("RENDER_BACKEND", None)
     env.update(settings)
     master, slave = pty.openpty()

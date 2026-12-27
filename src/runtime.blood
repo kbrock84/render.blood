@@ -63,19 +63,28 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
     let saved = std.sys.Tty.raw_mode(fd)?
     defer { std.sys.Tty.restore(fd, saved) ?? () }
     let last = std.perf.now_ns()
-    let stream = PixelStream.create(1000000 + last % 2000000000)
+    let patches = ui && (std.sys.Env.var("RENDER_FULL_FRAMES") ?? "") != "1"
+    let protocol = requested_protocol(std.sys.Env.var("RENDER_PROTOCOL") ?? "")
+    let awaiting_da = protocol is .Auto
+    let debug = (std.sys.Env.var("RENDER_DEBUG") ?? "") == "1"
+    let stream = Output { protocol, patches, kitty: PixelStream.create(1000000 + last % 2000000000) }
+    let description = ""
     defer {
-        let cleanup = stream.erase()
+        let cleanup = erase_output(mut stream)
         std.sys.Stdio.write_out("$cleanup$LEAVE_STAGE") ?? ()
+        if debug && description != "" { std.sys.Stdio.eprintln(description) }
     }
     std.sys.Stdio.write_out(ENTER_STAGE)?
     let decoder = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, 1, 1)
     let input = std.bytes.Bytes.new()
     let bounds = xy(c.width.to_f64() / c.scale, c.height.to_f64() / c.scale)
-    let patches = ui && (std.sys.Env.var("RENDER_FULL_FRAMES") ?? "") != "1"
-    let manual = if ui { cell_override(std.sys.Env.var("RENDER_CELL") ?? "") } else { xy(0.0, 0.0) }
+    let manual = cell_override(std.sys.Env.var("RENDER_CELL") ?? "")
+    let display = cell_override(std.sys.Env.var("RENDER_DISPLAY_CELL") ?? "")
+    if awaiting_da { std.sys.Stdio.write_out(PROBE)? }
+    let deadline = std.perf.now_ns() + 200000000
     let reply = xy(0.0, 0.0)
     let queried = false
+    let size_due = 0u64
     let measured = false
     let due = last
     let lag = 0u64
@@ -93,20 +102,28 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
         let h = size.rows.to_u64()
         let changed = w != old_w || h != old_h || old_px != size.x_pixels || old_py != size.y_pixels
         let tty = tty_cell(size)
-        if changed { queried = ui && manual.x == 0.0 && tty.x == 0.0 }
+        if changed {
+            reply = xy(0.0,0.0)
+            queried = manual.x == 0.0 && tty.x == 0.0
+        }
         if changed && queried {
+            size_due = std.perf.now_ns()+65000000
             std.sys.Stdio.write_out("\x1b[16t\x1b[14t")?
-            queried = true
         }
         let cell = if manual.x > 0.0 { manual } else if tty.x > 0.0 { tty } else { reply }
-        let v = fit_cells(w, h, cell, bounds.x / bounds.y, if ui { 0 } else { 4 })
-        let active = v.rows > 0 && v.cols > 0
         let now = std.perf.now_ns()
+        if stream.protocol is .Auto && now >= deadline {
+            stream.protocol = .Ansi
+            measured = true
+        }
+        let layout = layout_cell(stream.protocol,cell,display)
+        let v = output_view(w, h, cell, bounds.x / bounds.y, if ui { 0 } else { 4 },stream.protocol,layout)
+        let active = v.rows > 0 && v.cols > 0
         if changed || measured {
             measured = false
             resized = true
             c.compute.ready = false
-            let remove = stream.erase()
+            let remove = erase_output(mut stream)
             std.sys.Stdio.write_out("$remove$CLEAR_STAGE")?
             old_w = w
             old_h = h
@@ -119,9 +136,11 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
             }
             // Give a missing pixel report one short round trip before
             // presenting a fallback. Later replies still correct the view.
-            due = if changed && queried && cell.x == 0.0 { now + 65000000 } else { now }
+            due = if queried && cell.x == 0.0 { std.num.max(size_due,now) } else { now }
+            description.clear()
             redraw = true
         }
+        if stream.protocol is .Auto { due = deadline }
         if active && !paused && !ui { tick(mut scene, mut lag, now - last) }
         last = now
         if active && now >= due && ((!paused && !ui) || redraw) {
@@ -130,7 +149,7 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
                 std.sys.Stdio.write_out(next)?
                 caption = next
             }
-            if ui { resize_ui(mut c, bounds, v, cell) }
+            if ui { resize_ui(mut c, bounds, v, layout) }
             if resized {
                 resized = false
                 if dispatch(mut scene, event, .Resize { width: c.width, height: c.height }, mut redraw) { return }
@@ -144,9 +163,15 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
                 Backend.execute(mut device,mut c)
             }
             draw(mut scene, mut c)
-            if patches { stream.present(c, v) }
-            else { stream.encode(c, v) }
-            std.sys.Stdio.write_out(stream.packet)?
+            if debug && description == "" {
+                description = output_description(stream.protocol,cell,c.width,c.height)
+                if display.x > 0.0 && effective_protocol(stream.protocol,cell) is .Sixel {
+                    let dx = display.x
+                    let dy = display.y
+                    description.push(" display=${dx}x$dy")
+                }
+            }
+            send_output(mut stream,c,v,cell,h,ui && layout.y != cell.y)?
             due = now + (if ui { 16666667u64 } else { FRAME_NS })
             redraw = ui && c.animate
         }
@@ -179,11 +204,23 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
                 let extent = xy(c.width.to_f64() / c.scale, c.height.to_f64() / c.scale)
                 let pos = v.map_pointer(x, y, extent)
                 if dispatch(mut scene, event, .Pointer { pos, kind, button, mods }, mut redraw) { return }
-            } else if ev is .Unknown { span } && queried {
+            } else if ev is .DeviceAttrs && awaiting_da {
+                awaiting_da = false
+                if !(stream.protocol is .Kitty) {
+                    stream.protocol = device_protocol(decoder.rx.view_of(),decoder.keys.at)
+                    measured = true
+                }
+            } else if ev is .Unknown { span } {
                 let off = span.off.to_u64()
                 let end = off + span.len.to_u64()
                 if end > decoder.rx.len() { continue }
                 let bytes = decoder.rx.view_of()[off..end]
+                if awaiting_da && std.bytes.eq(bytes,ACK) && !(stream.protocol is .Kitty) {
+                    stream.protocol = .Kitty
+                    measured = true
+                    continue
+                }
+                if !queried { continue }
                 let report = reported_cell(bytes, w, h)
                 if report.x > 0.0 {
                     if bytes[2] == '6' { queried = false }

@@ -1,6 +1,6 @@
 # render.blood
 
-A real-time renderer for interactive terminal applications written in Blood, with optional GPU acceleration and a CPU fallback. Draw to an RGB canvas, shade a scalar field, or rasterize 3D triangles. The runtime handles keyboard and mouse events, resizing and frame delivery through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).
+A real-time renderer for interactive terminal applications written in Blood, with optional GPU acceleration and a CPU fallback. Draw to an RGB canvas, shade a scalar field, or rasterize 3D triangles. The runtime handles keyboard and mouse events, resizing and frame delivery through Kitty graphics, SIXEL or ANSI half-blocks.
 
 ## Examples
 
@@ -18,7 +18,7 @@ Hover over a block to light up its connections. Drag a block to reroute the wire
 
 ### Running the examples
 
-From the repository root in a Kitty-compatible terminal, run either command on Linux or WSL.
+From the repository root on Linux or WSL, run either command. For the sharpest text, use Kitty or Ghostty.
 
 ```sh
 blood pkg fetch && (cd examples/liquid && blood build --release -o liquid && ./liquid)
@@ -29,13 +29,42 @@ Every example uses the renderer in this checkout. Run `blood pkg fetch` once at 
 
 When adding an example, register its directory in [workspace.blood](workspace.blood) and use `source: .Path { path: "../.." }` for `render.blood`, as in [the liquid manifest](examples/liquid/package.blood). All examples share the workspace toolchain and root lockfile.
 
+## Terminal output
+
+The current checkout detects the output protocol for both examples and the `App` runtime. The published `0.1.0-alpha` tag still uses Kitty graphics only.
+
+| `RENDER_PROTOCOL` | Output | When to use it |
+| --- | --- | --- |
+| `auto` (default) | Probe for Kitty graphics and SIXEL, then fall back to ANSI | Start here, including over SSH |
+| `kitty` | [Kitty graphics](https://sw.kovidgoyal.net/kitty/graphics-protocol/) with RGB frames and optional transparent updates | Kitty, Ghostty and compatible terminals |
+| `sixel` | Full pixel frames with up to 256 adaptive colors per frame | Windows Terminal with SIXEL support, including WSL |
+| `ansi` | True-color Unicode upper half-blocks, two vertical samples per cell | Alacritty or a quick preview on text terminals |
+
+From the repository root after building, try
+
+```sh
+RENDER_DEBUG=1 ./examples/liquid/liquid
+RENDER_PROTOCOL=sixel ./examples/braki/braki
+RENDER_PROTOCOL=kitty RENDER_FULL_FRAMES=1 ./examples/braki/braki
+```
+
+`RENDER_DEBUG=1` reports the output protocol, canvas dimensions and cell size on exit. In GPU-enabled apps it also enables the device and batch diagnostics. `RENDER_BACKEND=cpu` controls computation independently of the terminal protocol.
+
+Auto mode sends a one-pixel Kitty query followed by a primary device attributes request. A successful Kitty reply wins. Otherwise the runtime checks for SIXEL feature 4. With no reply after 200 ms it starts in ANSI mode. If a multiplexer filters replies but passes graphics, force the protocol. This skips the capability probe and still allows cell-size queries.
+
+SIXEL needs accurate cell dimensions to keep pixels and pointer input aligned. If the terminal supplies neither cell nor window pixel dimensions, the runtime uses ANSI until a measurement arrives. Set `RENDER_CELL=10x20` for cells measuring 10 pixels wide by 20 pixels tall. Oversized SIXEL scenes use a smaller centered viewport. At the bottom screen edge, the last partial band may be cropped by up to five pixels to prevent scrolling.
+
+Windows Terminal [reports virtual SIXEL pixels](https://github.com/microsoft/terminal/blob/main/src/terminal/adapter/adaptDispatch.cpp#L3291-L3300). If the picture looks stretched, set `RENDER_DISPLAY_CELL` to the physical width and height of a character in screen pixels. Divide the text area's pixel dimensions (excluding padding and tabs) by its columns and rows. For example, 1694 × 1088 pixels over 121 × 34 cells gives `RENDER_DISPLAY_CELL=14x32 ./examples/braki/braki`. This changes the layout aspect while preserving the reported wire size. Recalibrate after changing fonts or zoom.
+
+SIXEL gradients can show color bands. ANSI keeps the scene interactive but loses fine detail. Use a pixel protocol for reading labels in Braki.
+
 ## GPU acceleration
 
-Liquid and Braki automatically try an offscreen OpenGL 4.3 compute context through EGL on Linux and WSL. Liquid accelerates density, surface normals and lighting, including spray after a cut. Braki batches the visible glass panels, reflections, rims and bloom into one readback. Physics, text, wire animation, compositing and Kitty transmission still run on the CPU.
+Liquid and Braki automatically try an offscreen OpenGL 4.3 compute context through EGL on Linux and WSL. Liquid accelerates density, surface normals and lighting, including spray after a cut. Braki batches the visible glass panels, reflections, rims and bloom into one readback. Physics, text, wire animation, compositing and terminal transmission still run on the CPU.
 
 [Blood](src/driver.blood) selects the backend, sizes buffers, prepares uniforms, schedules compute passes and handles fallback. The [native bridge](gpu/backend.c) loads EGL and OpenGL at runtime and keeps driver handles and mapped pointers private. The host application needs no `std.Unsafe` grant.
 
-If the calling thread already has a current EGL context, the renderer leaves it bound and uses the CPU. Missing drivers, software rasterizers and shader failures also select the CPU. A failed dispatch or readback immediately releases the private context and buffers. The app repaints the affected work on the CPU and stays there for the session. Both backends require a Kitty graphics terminal to display frames.
+If the calling thread already has a current EGL context, the renderer leaves it bound and uses the CPU. Missing drivers, software rasterizers and shader failures also select the CPU. A failed dispatch or readback immediately releases the private context and buffers. The app repaints the affected work on the CPU and stays there for the session.
 
 The terminal host owns each GPU session, so replacing the canvas or disabling compute in a callback still releases the private context at exit. On Linux the EGL loader stays resident for the lifetime of the process so later sessions reuse the shared display. If another client takes over the thread, shutdown preserves its context and selected graphics API.
 
@@ -63,7 +92,7 @@ Install the [`0.1.0-alpha` prerelease](https://github.com/kbrock84/render.blood/
 blood pkg add github:kbrock84/render.blood@0.1.0-alpha --caps=Env --caps=Tty --caps=Stdio --allow-ffi
 ```
 
-Use the `render.blood` namespace. The interactive host needs `std.sys.Tty`, `std.os.Libc`, `std.sys.Stdio` and `std.sys.Env`. Use a terminal that passes Kitty graphics commands directly to the renderer. The runtime sends images without probing for support.
+Use the `render.blood` namespace. The interactive host needs `std.sys.Tty`, `std.os.Libc`, `std.sys.Stdio` and `std.sys.Env`. See [terminal output](#terminal-output) for the differences between this checkout and the tagged release.
 
 ## Your first application
 
@@ -158,6 +187,8 @@ The first two arguments to `Canvas.create` are the pixel dimensions. The third s
 | [Glass](src/glass.blood) | Tinted surfaces, specular reflections, edge bloom and radial lights |
 | [Paths](src/path.blood) | Rounded polylines, distance sampling and hit testing |
 | [Terminal runtime](src/runtime.blood) | Input, resize, frame scheduling and terminal restoration |
+| [Terminal output](src/output.blood) | Protocol detection, viewport limits and ANSI half-blocks |
+| [SIXEL](src/sixel.blood) | Adaptive palette, six-row bands and run-length compression |
 | [Kitty transport](src/kitty.blood) | Compressed RGB base frames and cell-aligned RGBA updates |
 
 ## Lower-level scene APIs
@@ -176,7 +207,7 @@ Implement [`UiScene`](src/ui.blood) and call `render.blood.run_ui(mut scene, mut
 
 Set `canvas.animate = true` in `draw_ui` to request another frame, up to 60 per second. The flag resets before each draw. Use the monotonic `canvas.frame_ns` timestamp to drive motion at the same speed across different terminal refresh rates. Leave the flag clear when the animation ends. The separate `run_graphics` host keeps its 30 Hz presentation schedule.
 
-To reduce traffic during animation, set `canvas.patch` to a rectangle covering **all** changes relative to the retained full frame, including previously lit pixels. Redraw the canvas as usual. The runtime rounds the rectangle out to cell boundaries and sends changed pixels as one transparent overlay. Leave the rectangle empty to replace the base when a scene changes. Large regions and fractional-cell rasters automatically use full frames. Set `RENDER_FULL_FRAMES=1` to disable overlays.
+To reduce Kitty graphics traffic during animation, set `canvas.patch` to a rectangle covering **all** changes relative to the retained full frame, including previously lit pixels. Redraw the canvas as usual. The runtime rounds the rectangle out to cell boundaries and sends changed pixels as one transparent overlay. Leave the rectangle empty to replace the base when a scene changes. Large regions and fractional-cell rasters automatically use full frames. Set `RENDER_FULL_FRAMES=1` to disable overlays.
 
 For multiple regions, `canvas.damage(rect)` extends the current patch. Include both old and new positions of moving objects. See the [wire animation](examples/braki/src/routes.blood).
 
@@ -201,7 +232,9 @@ The runtime calls `prepare(mut scene, mut canvas)` before drawing while accelera
 
 The field and the glass batch each have an 8,294,400 pixel budget. Larger fields and excess panels use the CPU. The shader sources are embedded so installed apps can run from any directory. After editing `gpu/*.glsl`, run `python3 tools/shaders.py` and commit the regenerated header.
 
-After building both examples on Linux or WSL, run `python3 tools/check_backend.py` to compare decoded Kitty frames with forced CPU rendering and automatic fallback. Add `--require-gpu` to require successful hardware submissions for both examples. Run `python3 tools/test_backend.py -v` to test EGL coexistence, repeated sessions and GPU verification under optimized Python. The [session probe](tools/session_probe/src/main.blood) opens eight sessions in one process and the test checks thread and file descriptor counts after warmup. The EGL coexistence test uses a C compiler and skips if a surfaceless OpenGL 4.3 context is unavailable.
+After building both examples on Linux or WSL, run `python3 tools/test_output.py -v` to test protocol negotiation, decode SIXEL frames and compare Braki with the Kitty RGB reference.
+
+Run `python3 tools/check_backend.py` to compare decoded Kitty frames with forced CPU rendering and automatic fallback. Add `--require-gpu` to require successful hardware submissions for both examples. Run `python3 tools/test_backend.py -v` to test EGL coexistence, repeated sessions and GPU verification under optimized Python. The [session probe](tools/session_probe/src/main.blood) opens eight sessions in one process and the test checks thread and file descriptor counts after warmup. The EGL coexistence test uses a C compiler and skips if a surfaceless OpenGL 4.3 context is unavailable.
 
 ## Check the library and examples
 

@@ -50,7 +50,8 @@ priv fn hardware(name: str) -> bool {
 }
 
 priv fn open_device(mut d: Device) needs { Gpu, std.sys.Env, std.sys.Stdio } {
-    d.debug = (std.sys.Env.var("RENDER_GPU_DEBUG") ?? "") == "1"
+    d.debug = (std.sys.Env.var("RENDER_GPU_DEBUG") ?? "") == "1" ||
+        (std.sys.Env.var("RENDER_DEBUG") ?? "") == "1"
     let cpu = (std.sys.Env.var("RENDER_BACKEND") ?? "") == "cpu"
     let software = std.sys.Env.var("LIBGL_ALWAYS_SOFTWARE") ?? ""
     if !cpu && software != "1" && software != "true" && Gpu.start() == 0 {

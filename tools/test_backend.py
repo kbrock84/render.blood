@@ -33,7 +33,7 @@ class BackendTests(unittest.TestCase):
             master, slave = pty.openpty()
             try:
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 64, 640, 360))
-                env = dict(os.environ, TERM="xterm-kitty", RENDER_GPU_DEBUG="1", RENDER_CELL="")
+                env = dict(os.environ, TERM="xterm-kitty", RENDER_PROTOCOL="kitty", RENDER_GPU_DEBUG="1", RENDER_CELL="")
                 env.pop("RENDER_BACKEND", None)
                 with tempfile.TemporaryFile() as log, subprocess.Popen(
                         [probe], stdin=slave, stdout=slave, stderr=log, env=env) as app:

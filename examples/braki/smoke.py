@@ -83,7 +83,7 @@ resize(128, 36)
 saved = termios.tcgetattr(slave)
 with subprocess.Popen([Path(__file__).with_name("braki").resolve()],
                       stdin=slave, stdout=slave, stderr=slave,
-                      env=dict(os.environ, TERM="xterm-kitty", RENDER_CELL="",
+                      env=dict(os.environ, TERM="xterm-kitty", RENDER_PROTOCOL="kitty", RENDER_CELL="",
                                RENDER_FULL_FRAMES="1" if args.full else "0")) as app:
     try:
         initial = frame()
