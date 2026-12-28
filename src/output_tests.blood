@@ -130,3 +130,50 @@ test "embedded SIXEL selects one reply and emits only the requested rectangle" {
     assert !s.encode(c,v,10,5,2) && s.packet.is_empty()
     assert !s.encode(c,v,0,20,3) && !s.encode(c,v,99999,20,3)
 }
+
+test "opaque Kitty patches cover the filter footprint before snapping to cells" {
+    let c = Canvas.create(80,60,40.0)
+    let s = PixelStream.create(59)
+    let v = Viewport { left:3, top:2, cols:8, rows:6 }
+    c.animate = true
+    s.present(c,v)
+    // The last pixel of the first cell contributes to the next cell when scaled.
+    c.rgb[(9*80+9)*3] = 255
+    c.patch = rect(4.5,4.5,0.5,0.5)
+    s.present(c,v)
+    assert s.pixels.len() == 10*10*4
+    s.present(c,v,true)
+    assert s.packet.starts_with("\x1b[3;4H")
+    assert s.pixels.len() == 20*20*4
+    assert s.pixels[(9*20+9)*4] == 255 && s.pixels[20*20*4-1] == 255
+
+    // All four edges are on cell boundaries, including the leading edges.
+    c.rgb[(9*80+9)*3] = 0
+    c.rgb[(20*80+10)*3] = 255
+    c.patch = rect(5.0,10.0,5.0,5.0)
+    s.present(c,v,true)
+    assert s.packet.starts_with("\x1b[4;4H")
+    assert s.pixels.len() == 30*30*4
+    // Apply the full-frame threshold after adding the margin.
+    c.patch = rect(5.0,5.0,20.0,15.0)
+    s.present(c,v,true)
+    assert s.overlay == 0 && s.current == 60 && s.base == c.rgb
+}
+
+test "scaled Kitty patches can cover the old pose without transparent holes" {
+    let c = Canvas.create(40,20,40.0)
+    let s = PixelStream.create(59)
+    let v = Viewport { left: 2, top: 1, cols: 4, rows: 2 }
+    c.background(0x123456)
+    c.animate = true
+    s.present(c,v)
+    c.damage(rect(0.0,0.0,8.0,8.0))
+    c.rgb[0] = 255
+    s.present(c,v)
+    assert s.pixels[3] == 255 && s.pixels[7] == 0
+    s.present(c,v,true)
+    assert s.pixels.len() == 400 && s.pixels[0] == 255
+    assert s.pixels[4] == 18 && s.pixels[5] == 52 && s.pixels[6] == 86
+    for i in 0..100u64 { assert s.pixels[i*4+3] == 255 }
+    assert s.base[0] == 18 && s.current == 59 && s.overlay == 62
+}
