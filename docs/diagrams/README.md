@@ -18,6 +18,12 @@ The [protocol selection change](https://github.com/kbrock84/render.blood/pull/6)
 
 [Full-size SVG](protocols.braki.svg)
 
+## Embedding SIXEL in an editor
+
+The host owns the terminal. Pass a completed device attributes event to `supports_sixel`, then call `SixelStream.encode` with the canvas, viewport, measured cell width and height, and terminal row count. On success, save the cursor, write `stream.packet` and restore the cursor. If encoding returns false the packet is empty. Repaint the covered cells when moving or hiding an image.
+
+[![The editor detects SIXEL and places an encoded canvas in its own terminal grid.](embedded.braki.svg)](embedded.braki)
+
 ## Updating diagrams
 
 For each change, review the affected diagram. Update the source when ownership, data flow, behavior or recovery changes. Cover new paths here and link the relevant diagram in the pull request. Describe a proposed integration separately from a working one.
