@@ -1,6 +1,6 @@
 namespace render.blood
 
-/// Native glyphs over the sampled ANSI background. Empty on pixel terminals.
+/// Native glyphs over sampled backgrounds in ANSI and opt-in SIXEL frames.
 /// Coordinates are zero-based cells within the fitted viewport.
 pub struct CellGrid {
     cols: u64 = 0

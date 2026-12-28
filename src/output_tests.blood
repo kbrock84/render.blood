@@ -177,3 +177,52 @@ test "scaled Kitty patches can cover the old pose without transparent holes" {
     for i in 0..100u64 { assert s.pixels[i*4+3] == 255 }
     assert s.base[0] == 18 && s.current == 59 && s.overlay == 62
 }
+
+test "embedded SIXEL paints only the native label cells after the image" {
+    let c = Canvas.create(80,40,80.0)
+    let v = Viewport { left:3, top:2, cols:8, rows:2 }
+    let s = SixelStream.create()
+    assert !c.native_labels(0,1) && !c.native_labels(65535,65535)
+    assert c.native_labels(v.cols,v.rows)
+    c.background(0x010203)
+    c.label(default_font(),xy(10.0,0.0),"A\x1b",16.0,0x112233)
+    c.cells.put(6,0,'B',0x112233)
+    c.cells.put(7,1,'C',0x112233)
+    assert s.encode(c,v,10,20,6)
+    assert s.packet.ends_with("\x1b\\\x1b[0m\x1b[3;5H\x1b[38;2;17;34;51m\x1b[48;2;1;2;3mA?\x1b[3;10HB\x1b[4;11HC\x1b[0m")
+    assert !s.encode(c,Viewport {left:0,top:0,cols:7,rows:2},10,20,6)
+    assert s.packet.is_empty()
+    c.background(0)
+    assert s.encode(c,v,10,20,6) && s.packet.ends_with("\x1b\\")
+}
+
+test "native labels require a full SIXEL repaint at the bottom edge" {
+    let c = Canvas.create(80,40,80.0)
+    let s = SixelStream.create()
+    let v = Viewport {left:0,top:1,cols:8,rows:4}
+    assert c.native_labels(v.cols,v.rows)
+    c.cells.put(0,3,'A',0xffffff)
+    assert s.encode(c,v,10,2,6) && s.packet.ends_with("A\x1b[0m")
+    // At the bottom, eight pixels would become six, leaving row four uncovered.
+    assert !s.encode(c,v,10,2,5) && s.packet.is_empty()
+    assert s.encode(c,v,10,3,5) && s.packet.ends_with("A\x1b[0m")
+    c.background(0)
+    assert !s.encode(c,v,10,2,5) && s.packet.is_empty()
+    assert s.encode(c,v,10,3,5) && s.packet.ends_with("\x1b\\")
+}
+
+test "a canvas can return to bitmap lettering after native SIXEL text" {
+    let c = Canvas.create(80,40,80.0)
+    let font = default_font()
+    let v = Viewport {left:0,top:0,cols:8,rows:2}
+    let s = SixelStream.create()
+    assert c.native_labels(v.cols,v.rows)
+    c.label(font,xy(0.0,0.0),"XYZ",16.0,0xffffff)
+    assert s.encode(c,v,10,20,3) && s.packet.ends_with("XYZ\x1b[0m")
+    c.background(0)
+    c.bitmap_labels()
+    let blank = c.rgb.clone()
+    c.label(font,xy(0.0,0.0),"XYZ",16.0,0xffffff)
+    assert c.rgb != blank
+    assert s.encode(c,v,10,20,2) && s.packet.ends_with("\x1b\\")
+}

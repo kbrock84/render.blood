@@ -6,6 +6,21 @@ pub fn supports_sixel(data: [u8], end: u64) -> bool {
     device_protocol(data,end) is .Sixel
 }
 
+/// Route label and text_box to terminal cells when composing a SIXEL frame.
+/// Call before painting with the same grid size passed to encode. Position
+/// labels on solid fills, since a native glyph replaces its whole cell.
+/// This setting persists until bitmap_labels is called.
+pub fn Canvas.native_labels(mut c: Canvas, cols: u64, rows: u64) -> bool {
+    if cols == 0 || rows == 0 || cols > 262144/rows { return false }
+    configure_cells(mut c,cols,rows)
+    true
+}
+
+/// Return label and text_box to the RGB canvas before the next repaint.
+pub fn Canvas.bitmap_labels(mut c: Canvas) {
+    configure_cells(mut c,0,0)
+}
+
 // Encode without taking over terminal input, cursor state or output.
 pub struct SixelStream {
     scratch: Sixel = Sixel {}
@@ -16,15 +31,21 @@ pub fn SixelStream.create() -> SixelStream { SixelStream {} }
 
 /// At the terminal bottom, only complete six-pixel bands fit without
 /// scrolling. The last zero to five pixels are cropped. Leave a footer
-/// row when the full image must be visible.
+/// row when the full image must be visible. Native labels require the
+/// full height, so a cropped native frame returns false with no output.
 pub fn SixelStream.encode(mut stream: SixelStream, c: Canvas, v: Viewport, cw: u64, ch: u64, rows: u64) -> bool {
     stream.packet.clear()
     if cw == 0 || ch == 0 || v.cols == 0 || v.rows == 0 || v.top >= rows ||
         v.rows > rows-v.top || rows > 65535 || v.left > 65535 || v.cols > 65535-v.left ||
         v.cols > 8192/cw || v.rows > 8192/ch || c.width == 0 || c.height == 0 { return false }
+    if c.cells.cols != 0 && (c.cells.cols != v.cols || c.cells.rows != v.rows) { return false }
     let w = cw*v.cols
     let h = ch*v.rows
-    if w*h > 8294400 || (v.top+v.rows == rows && h < 6) { return false }
-    sixel_frame(mut stream.scratch,mut stream.packet,c,v,w,h,v.top+v.rows == rows)
+    let bottom = v.top+v.rows == rows
+    if w*h > 8294400 || (bottom && h < 6) { return false }
+    // Every glyph must be covered when a later frame removes its label.
+    if c.cells.cols > 0 && sixel_height(h,bottom) != h { return false }
+    sixel_frame(mut stream.scratch,mut stream.packet,c,v,w,h,bottom)
+    if c.cells.cols > 0 { ansi_frame(mut stream.packet,c,v,true) }
     !stream.packet.is_empty()
 }
