@@ -9,7 +9,8 @@ priv fn valid_cell(w: f64, h: f64) -> V2 {
     xy(w, h)
 }
 
-priv fn cell_override(value: str) -> V2 {
+/// Parse a width x height override such as 14x32. Invalid sizes return (0,0).
+pub fn cell_override(value: str) -> V2 {
     let w = 0u64
     let h = 0u64
     let second = false
@@ -24,9 +25,9 @@ priv fn cell_override(value: str) -> V2 {
     valid_cell(w.to_f64(), h.to_f64())
 }
 
-// Xterm's CSI 16 t and 14 t replies use height before width. The terminal
-// decoder frames these as Unknown, keeping ordinary input in the same read.
-priv fn reported_cell(data: [u8], cols: u64, rows: u64) -> V2 {
+/// Decode one CSI 16 t or 14 t reply, in height-first order. Supply the
+/// grid size for text-area replies. Unknown or invalid sizes return (0,0).
+pub fn reported_cell(data: [u8], cols: u64, rows: u64) -> V2 {
     let none = xy(0.0, 0.0)
     let n = data.len
     if n < 8 || n > 16 || data[0] != 27 || data[1] != '[' || data[3] != ';' || data[n-1] != 't' { return none }
@@ -46,7 +47,8 @@ priv fn reported_cell(data: [u8], cols: u64, rows: u64) -> V2 {
     valid_cell(w.to_f64()/cols.to_f64(), h.to_f64()/rows.to_f64())
 }
 
-priv fn tty_cell(size: std.sys.Winsize) -> V2 {
+/// Return cell dimensions from a PTY window size, or (0,0) if unavailable.
+pub fn tty_cell(size: std.sys.Winsize) -> V2 {
     if size.cols == 0 || size.rows == 0 { return xy(0.0, 0.0) }
     valid_cell(size.x_pixels.to_f64()/size.cols.to_f64(), size.y_pixels.to_f64()/size.rows.to_f64())
 }

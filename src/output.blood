@@ -103,7 +103,13 @@ priv fn send_output(mut out: Output, c: Canvas, v: Viewport, cell: V2, terminal_
 // Layout uses the physical aspect at the wire's horizontal resolution.
 // The packet still uses the terminal's actual SIXEL coordinate system.
 priv fn layout_cell(protocol: Protocol, cell: V2, display: V2) -> V2 {
-    if !(protocol is .Sixel) || cell.x == 0.0 || display.x == 0.0 { return cell }
+    if protocol is .Sixel { sixel_layout_cell(cell,display) } else { cell }
+}
+
+/// Draw at the wire width and physical aspect. Keep the original cell
+/// dimensions for SixelStream.encode. An unknown display leaves them intact.
+pub fn sixel_layout_cell(cell: V2, display: V2) -> V2 {
+    if cell.x <= 0.0 || valid_cell(display.x,display.y).x == 0.0 { return cell }
     xy(cell.x,cell.x*display.y/display.x)
 }
 

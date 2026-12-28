@@ -33,7 +33,10 @@ pub fn SixelStream.create() -> SixelStream { SixelStream {} }
 /// scrolling. The last zero to five pixels are cropped. Leave a footer
 /// row when the full image must be visible. Native labels require the
 /// full height, so a cropped native frame returns false with no output.
-pub fn SixelStream.encode(mut stream: SixelStream, c: Canvas, v: Viewport, cw: u64, ch: u64, rows: u64) -> bool {
+/// Enable filter for a canvas drawn at the SIXEL layout aspect. Only
+/// vertical resampling at matching width is filtered. Pixel art defaults
+/// to nearest-neighbor sampling.
+pub fn SixelStream.encode(mut stream: SixelStream, c: Canvas, v: Viewport, cw: u64, ch: u64, rows: u64, filter: bool = false) -> bool {
     stream.packet.clear()
     if cw == 0 || ch == 0 || v.cols == 0 || v.rows == 0 || v.top >= rows ||
         v.rows > rows-v.top || rows > 65535 || v.left > 65535 || v.cols > 65535-v.left ||
@@ -45,7 +48,7 @@ pub fn SixelStream.encode(mut stream: SixelStream, c: Canvas, v: Viewport, cw: u
     if w*h > 8294400 || (bottom && h < 6) { return false }
     // Every glyph must be covered when a later frame removes its label.
     if c.cells.cols > 0 && sixel_height(h,bottom) != h { return false }
-    sixel_frame(mut stream.scratch,mut stream.packet,c,v,w,h,bottom)
+    sixel_frame(mut stream.scratch,mut stream.packet,c,v,w,h,bottom,filter)
     if c.cells.cols > 0 { ansi_frame(mut stream.packet,c,v,true) }
     !stream.packet.is_empty()
 }
