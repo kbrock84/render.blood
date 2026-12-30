@@ -9,8 +9,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: kbrock84/braki/tools/diagrams@4b735132a4ae81f6655d2f715c5784a21b7deca8
+      - uses: kbrock84/braki/tools/diagrams@007bd3f9e62da8a77bb8022edc540bbfc86c3ae9

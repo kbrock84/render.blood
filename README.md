@@ -90,17 +90,17 @@ Both settings work with either example. Debug mode prints the selected device to
 
 ## Install
 
-Tested on Linux under WSL with Blood 0.0.27. For an interactive application, add these fields to the root `Package` in `package.blood`. Merge the grant into any existing list and keep any existing FFI declaration. The host uses `std.os.Libc`, and Blood requires a separate grant for the transitive `terminal` dependency.
+Tested on Linux under WSL with Blood 0.0.28. For an interactive application, add these fields to the root `Package` in `package.blood`. Merge the grant into any existing list and keep any existing FFI declaration. The host uses `std.os.Libc`, and Blood requires a separate grant for the transitive `terminal` dependency.
 
 ```blood
 ffi: .Some { value: Ffi {} }
-grants: [Grant { via: ["render.blood", "terminal"], caps: [.Env], allow_ffi: true }]
+grants: [Grant { via: ["render.blood", "terminal"], source: .Blood, caps: [.Env], allow_ffi: true }]
 ```
 
-Install the [`0.1.0-alpha` prerelease](https://github.com/kbrock84/render.blood/releases/tag/0.1.0-alpha) from your application directory.
+Install a [tagged development build](https://github.com/kbrock84/render.blood/tags) from your application directory.
 
 ```sh
-blood pkg add github:kbrock84/render.blood@0.1.0-alpha --caps=Env --caps=Tty --caps=Stdio --allow-ffi
+blood pkg add github:kbrock84/render.blood@v0.1.1-dev --caps=Env --caps=Tty --caps=Stdio --allow-ffi
 ```
 
 Use the `render.blood` namespace. The interactive host needs `std.sys.Tty`, `std.os.Libc`, `std.sys.Stdio` and `std.sys.Env`. See [terminal output](#terminal-output) for the differences between this checkout and the tagged release.
@@ -252,6 +252,8 @@ Run `python3 tools/check_backend.py` to compare decoded Kitty frames with forced
 The [release workflow](.github/workflows/ci.yml) tests the next development version on pull requests and pushes to `main`. Only a successful Linux build of the current `main` tip can commit the version and push its annotated tag. The two updates land together. Reruns skip a superseded commit.
 
 `package.blood` supplies the SemVer base. For example, `0.1.1-dev` becomes `0.1.2-dev` with tag `v0.1.2-dev`. Major and minor changes require an explicit change to the base. Applications pinned to a revision stay on that revision until their dependency is updated.
+
+Each day the workflow checks the Blood compiler and standard packages for patches on the current major, minor and release channel. You can also run **Linux** manually on `main`. A read-only job resolves exact versions and checksums. The Linux library tests must pass before the same changes and the next development tag land together. An empty check leaves the version alone.
 
 [Release diagram](docs/diagrams/dev-release.braki.svg) · Run `bash tools/test-dev-release.sh` to rehearse with a temporary local Git remote.
 
