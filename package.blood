@@ -1,6 +1,6 @@
 Package {
     name: "render.blood"
-    version: "0.1.1-dev"
+    version: "0.1.2-dev"
     caps: [.Env, .Tty, .Stdio]
     ffi: .Some { value: Ffi {
         symbols: ["rb_start", "rb_stop", "rb_renderer", "rb_program", "rb_resize", "rb_upload", "rb_dispatch", "rb_read"]
