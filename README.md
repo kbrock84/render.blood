@@ -247,6 +247,14 @@ After building both examples on Linux or WSL, run `python3 tools/test_output.py 
 
 Run `python3 tools/check_backend.py` to compare decoded Kitty frames with forced CPU rendering and automatic fallback. Add `--require-gpu` to require successful hardware submissions for both examples. Run `python3 tools/test_backend.py -v` to test EGL coexistence, repeated sessions and GPU verification under optimized Python. The [session probe](tools/session_probe/src/main.blood) opens eight sessions in one process and the test checks thread and file descriptor counts after warmup. The EGL coexistence test uses a C compiler and skips if a surfaceless OpenGL 4.3 context is unavailable.
 
+## Development releases
+
+The [release workflow](.github/workflows/ci.yml) tests the next development version on pull requests and pushes to `main`. Only a successful Linux build of the current `main` tip can commit the version and push its annotated tag. The two updates land together. Reruns skip a superseded commit.
+
+`package.blood` supplies the SemVer base. For example, `0.1.1-dev` becomes `0.1.2-dev` with tag `v0.1.2-dev`. Major and minor changes require an explicit change to the base. Applications pinned to a revision stay on that revision until their dependency is updated.
+
+[Release diagram](docs/diagrams/dev-release.braki.svg) · Run `bash tools/test-dev-release.sh` to rehearse with a temporary local Git remote.
+
 ## Check the library and examples
 
 ```sh

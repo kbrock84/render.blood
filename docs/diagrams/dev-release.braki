@@ -1,0 +1,15 @@
+diagram[render.blood   /   Development releases](down dark)
+source = [Pull request or main | Read package.blood](round purple 290x74)
+patch = [Prepare next patch | 0.1.1-dev to 0.1.2-dev](round teal 290x74)
+test = terminal[Linux build | Blood library checks and tests](round teal 290x74)
+gate = [Successful main build | Check the tested commit is current](round purple 290x74)
+skip = [Stop | PR, failure or superseded build](round red 275x74)
+push = [Atomic Git push | Version commit and v0.1.2-dev tag](round teal 290x74)
+grid(gap 52x48) {
+  {source}, {patch}
+  {skip}, {test}
+  {gate}, {push}
+}
+{source} > {patch} > {test}
+{test} > {skip}
+{test} > {gate} > {push}
