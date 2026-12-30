@@ -71,7 +71,8 @@ priv fn drive<T>(mut scene: T, mut c: Canvas, ui: bool,
     let description = ""
     defer {
         let cleanup = erase_output(mut stream)
-        std.sys.Stdio.write_out("$cleanup$LEAVE_STAGE") ?? ()
+        std.sys.Stdio.write_out(cleanup) ?? ()
+        std.sys.Stdio.write_out(LEAVE_STAGE) ?? ()
         if debug && description != "" { std.sys.Stdio.eprintln(description) }
     }
     std.sys.Stdio.write_out(ENTER_STAGE)?

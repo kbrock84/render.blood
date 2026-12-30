@@ -6,7 +6,7 @@ A terminal version of the release pipeline from [braki.dev](https://braki.dev/).
 
 ## Run
 
-From the root of this checkout, use Blood 0.0.20 on Linux or WSL. In Alacritty, ANSI mode uses terminal text, box outlines and arrows. Try 120 columns and 30 rows or larger. Smaller layouts shorten controls and wrap or clip long labels. See [terminal output](../../README.md#terminal-output) for overrides. The 1280 × 720 logical layout scales to the terminal. A wide window gives the graph more room.
+From the root of this checkout, use Blood 0.0.27 on Linux or WSL. In Alacritty, ANSI mode uses terminal text, box outlines and arrows. Try 120 columns and 30 rows or larger. Smaller layouts shorten controls and wrap or clip long labels. See [terminal output](../../README.md#terminal-output) for overrides. The 1280 × 720 logical layout scales to the terminal. A wide window gives the graph more room.
 
 ```sh
 blood pkg fetch
