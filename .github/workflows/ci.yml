@@ -1,14 +1,39 @@
 name: Linux
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'
+
 permissions:
   contents: read
 
 jobs:
+  pins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      patch: ${{ steps.resolve.outputs.patch }}
+      refresh: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        with:
+          persist-credentials: false
+      - id: resolve
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: kbrock84/braki/tools/patches@007bd3f9e62da8a77bb8022edc540bbfc86c3ae9
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   test:
+    needs: pins
+    if: needs.pins.outputs.refresh != 'true' || needs.pins.outputs.patch != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -16,34 +41,30 @@ jobs:
         run: bash tools/test-dev-release.sh
       - name: Prepare development version
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        env:
+          DEPENDENCY_PATCH: ${{ needs.pins.outputs.patch }}
         run: bash tools/dev-release.sh prepare
-      - name: Install Blood 0.0.27
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl --fail --silent --show-error --location --retry 3 \
-            https://github.com/anomalyco/blood/releases/download/v0.0.27/blood-0.0.27-linux-x86_64.tar.gz \
-            --output blood.tar.gz
-          echo 'cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a  blood.tar.gz' | sha256sum --check
-          mkdir toolchain
-          tar -xzf blood.tar.gz -C toolchain
-          echo "$PWD/toolchain" >> "$GITHUB_PATH"
+      - name: Install pinned Blood
+        run: bash tools/install-blood.sh
       - name: Check and test the renderer
         run: |
           blood pkg fetch
           blood check
           blood test
-          git diff --exit-code -- package.blood package.lock
+          git diff --exit-code -- package.blood package.lock workspace.blood
 
   dev-release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted
-    needs: test
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && !github.event.deleted) || needs.pins.outputs.patch != '')
+    needs: [pins, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Commit and tag the tested development version
+        env:
+          DEPENDENCY_PATCH: ${{ needs.pins.outputs.patch }}
         run: bash tools/dev-release.sh publish

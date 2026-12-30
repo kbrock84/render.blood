@@ -37,14 +37,19 @@ case ${1:-} in
     current) echo "$current"; exit 0 ;;
     prepare) ;;
     publish)
-        [[ ${GITHUB_EVENT_NAME:-} == push && ${GITHUB_REF:-} == refs/heads/main ]] || die "only a push to main can publish"
+        [[ ${GITHUB_REF:-} == refs/heads/main ]] || die "only main can publish"
+        case ${GITHUB_EVENT_NAME:-} in
+            push) [[ -z ${DEPENDENCY_PATCH:-} ]] || die "unexpected patch on push" ;;
+            schedule|workflow_dispatch) [[ -n ${DEPENDENCY_PATCH:-} ]] || die "no updates" ;;
+            *) die "unexpected event" ;;
+        esac
         [[ $(git rev-parse HEAD) == "${GITHUB_SHA:-}" ]] || die "checkout does not match the tested commit"
         tip=$(git ls-remote --exit-code origin refs/heads/main)
         if [[ ${tip%%[[:space:]]*} != "$GITHUB_SHA" ]]; then
             echo "Skipping superseded build $GITHUB_SHA"
             exit 0
         fi
-        if git tag --points-at HEAD | grep -Fxq "v$current"; then
+        if [[ -z ${DEPENDENCY_PATCH:-} ]] && git tag --points-at HEAD | grep -Fxq "v$current"; then
             echo "Already tagged v$current"
             exit 0
         fi
@@ -68,6 +73,20 @@ for file in "${files[@]}"; do
     cat "$tmp" > "$file"
 done
 git add -- "${files[@]}"
+if [[ -n ${DEPENDENCY_PATCH:-} ]]; then
+    # The resolver only supplies tracked data. Never run fetched code in the writer.
+    before=$(git write-tree)
+    printf '%s' "$DEPENDENCY_PATCH" | base64 -d | git apply --index
+    [[ $(git write-tree) != "$before" ]] || die "empty patch"
+    [[ -z $(git diff --cached --summary "$before") ]] || die "unexpected file or mode change"
+    while IFS= read -r path; do
+        case "$path" in
+            tools/blood.sha256|package.blood|package.lock|workspace.blood) ;;
+            *) die "unexpected dependency path: $path" ;;
+        esac
+    done < <(git diff --cached --name-only "$before")
+    [[ $(bash "$0" current) == "$next" ]] || die "patch changed the release version"
+fi
 if [[ $1 == prepare ]]; then echo "$next"; exit 0; fi
 
 export GIT_AUTHOR_NAME='github-actions[bot]'

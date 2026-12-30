@@ -26,6 +26,8 @@ for file in package.blood blood/*/package.blood src/version.blood web/public/ind
     awk -v v="$initial" '{ i=index($0,v); if(i) $0=substr($0,1,i-1) "1.23.99-beta.1+local" substr($0,i+length(v)); print }' "$file" > "$tmp/input"
     cat "$tmp/input" > "$file"
 done
+unset DEPENDENCY_PATCH
+echo before > tools/blood.sha256
 export GITHUB_SHA GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
 commit base
 base=$GITHUB_SHA
@@ -76,6 +78,28 @@ git --git-dir="$tmp/remote" tag v1.23.101-dev "$base"
 reject release publish
 [[ $(git --git-dir="$tmp/remote" rev-parse main) == "$GITHUB_SHA" ]]
 [[ $(git --git-dir="$tmp/remote" rev-parse v1.23.101-dev) == "$base" ]]
+
+# Start at a tagged commit. Only the exact tested patch can advance main.
+git --git-dir="$tmp/remote" tag -d v1.23.101-dev
+git clone -q "$tmp/remote" "$tmp/updates"
+cd "$tmp/updates"
+release publish
+GITHUB_SHA=$(git rev-parse HEAD)
+echo after > tools/blood.sha256
+delta=$(git diff | base64 | tr -d '\n')
+git restore -- tools/blood.sha256
+echo '# unexpected' >> tools/dev-release.sh
+bad=$(git diff | base64 | tr -d '\n')
+git restore -- tools/dev-release.sh
+GITHUB_EVENT_NAME=schedule reject release publish
+DEPENDENCY_PATCH=$delta reject release publish
+DEPENDENCY_PATCH=$bad reject release prepare
+git restore --source=HEAD --staged --worktree .
+DEPENDENCY_PATCH=$delta release prepare
+tested=$(git write-tree)
+git restore --source=HEAD --staged --worktree .
+GITHUB_EVENT_NAME=schedule DEPENDENCY_PATCH=$delta release publish
+[[ $(git rev-parse 'HEAD^{tree}') == "$tested" && $(cat tools/blood.sha256) == after ]]
 
 manifest=package.blood
 if [[ ! -f $manifest ]]; then manifest=blood/cli/package.blood; fi
