@@ -47,3 +47,9 @@ for f in docs/diagrams/*.braki; do
   braki - --safe -o - < "$f" > "$f.svg" || exit 1
 done
 ```
+
+## Development releases
+
+[![Candidate builds test the next patch. Only a successful build of the current main commit can update the version and tag.](dev-release.braki.svg)](dev-release.braki)
+
+[Full-size SVG](dev-release.braki.svg)
