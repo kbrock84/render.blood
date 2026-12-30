@@ -32,6 +32,13 @@ base=$GITHUB_SHA
 [[ $(release prepare) == 1.23.100-dev && $(release current) == 1.23.100-dev ]]
 tested=$(git write-tree)
 git restore --source=HEAD --staged --worktree .
+for mirror in src/version.blood web/public/index.html; do
+    [[ -f $mirror ]] || continue
+    sed 's/1\.23\.99-beta\.1+local/1.23.99-beta.1+local.extra/' "$mirror" > "$tmp/stale"
+    cp "$tmp/stale" "$mirror"
+    reject release current
+    git restore -- "$mirror"
+done
 GITHUB_EVENT_NAME=pull_request reject release publish
 GITHUB_REF=refs/heads/topic reject release publish
 GITHUB_SHA=wrong reject release publish
@@ -48,9 +55,23 @@ GITHUB_SHA="$base" release publish
 git switch -q main
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && $(git tag | wc -l) == 1 ]]
 
-# A remote-only conflicting tag must reject both updates.
 echo work > work
 commit change
+# Simulate a rewind during the version commit, after the build's tip check.
+(
+    git clone -q "$tmp/remote" "$tmp/race"
+    cd "$tmp/race"
+    cat >.git/hooks/post-commit <<'HOOK'
+#!/bin/sh
+git --git-dir=../remote update-ref refs/heads/main HEAD~2
+HOOK
+    chmod +x .git/hooks/post-commit
+    reject release publish
+)
+[[ $(git --git-dir="$tmp/remote" rev-parse main) == "$base" ]]
+git push -q origin main
+
+# A remote-only conflicting tag must reject both updates.
 git --git-dir="$tmp/remote" tag v1.23.101-dev "$base"
 reject release publish
 [[ $(git --git-dir="$tmp/remote" rev-parse main) == "$GITHUB_SHA" ]]

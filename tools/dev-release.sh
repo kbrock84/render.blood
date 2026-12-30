@@ -5,7 +5,9 @@ export LC_ALL=C
 files=(package.blood)
 
 die() { echo "dev-release: $*" >&2; exit 1; }
-version() { sed -n 's/^[[:space:]]*version: "\([^"]*\)"[[:space:]]*$/\1/p' "$1"; }
+version() {
+    sed -n -e 's/^[[:space:]]*version: "\([^"]*\)"[[:space:]]*$/\1/p' "$1"
+}
 
 # Strict SemVer, including numeric prerelease identifiers without leading zeros.
 number='(0|[1-9][0-9]*)'
@@ -31,7 +33,6 @@ next="$prefix.$digits-dev"
 for file in "${files[@]}"; do
     [[ $(version "$file") == "$current" ]] || die "inconsistent version in $file"
 done
-
 case ${1:-} in
     current) echo "$current"; exit 0 ;;
     prepare) ;;
@@ -74,5 +75,8 @@ export GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 git commit -m "chore: bump development version to $next"
 git tag -a "v$next" -m "Development build v$next"
-# A newer main or an existing tag rejects the entire transaction. Never force.
-git push --atomic origin HEAD:refs/heads/main "refs/tags/v$next"
+# Only append a direct child. The exact lease also rejects a rewind or
+# deletion after the tip check. The annotated tag is never overwritten.
+[[ $(git rev-parse HEAD^) == "$GITHUB_SHA" ]] || die "unexpected release parent"
+git push --atomic --force-with-lease="refs/heads/main:$GITHUB_SHA" \
+    origin HEAD:refs/heads/main "refs/tags/v$next"
